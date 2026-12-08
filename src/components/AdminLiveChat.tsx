@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ImagePlus,
+  Info,
   Loader2,
   MessageCircle,
   Phone,
@@ -1707,6 +1708,17 @@ export function AdminLiveChat({
                   보내기
                 </button>
               </form>
+
+              {!closed && (
+                <p className="lc-photo-note">
+                  <Info size={12} aria-hidden="true" />
+                  <span>
+                    <b>사진 보낼 때</b> · 주소·전화번호·주문서 같은 개인정보는 가리고 보내 주세요 · 보낸 사진은 되돌릴 수
+                    없어요 · JPG·PNG·GIF만 돼요(동영상·파일은 안 돼요) · 상담 화면에서는 {LIVE_CHAT_IMAGE_KEEP_DAYS}일 뒤
+                    안 보여요
+                  </span>
+                </p>
+              )}
             </>
           )}
         </div>

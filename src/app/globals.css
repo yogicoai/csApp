@@ -7686,6 +7686,28 @@ a.lc-context-chip:hover {
   cursor: default;
 }
 
+/* 답변창 아래 사진 주의사항 — 작게, 눈에 덜 띄게 */
+.lc-photo-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: -6px 0 0;
+  padding: 0 16px 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.lc-photo-note svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.lc-photo-note b {
+  color: #3a4754;
+  font-weight: 700;
+}
+
 .lc-item-tags {
   display: flex;
   flex-wrap: wrap;
