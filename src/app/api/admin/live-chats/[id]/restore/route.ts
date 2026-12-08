@@ -3,6 +3,7 @@ import { requireAdmin } from "@/lib/adminAuth";
 import { adminView, findChatById } from "@/lib/liveChat";
 import { LiveChat } from "@/models/LiveChat";
 import { LiveChatBlock } from "@/models/LiveChatBlock";
+import { LiveChatImage } from "@/models/LiveChatImage";
 import { LiveChatMessage } from "@/models/LiveChatMessage";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -20,6 +21,7 @@ export async function POST(_request: Request, context: RouteContext) {
   await Promise.all([
     LiveChat.updateOne({ _id: chat._id }, { $unset: { deletedAt: 1 }, $set: { deleteReason: "" } }),
     LiveChatMessage.updateMany({ chatId: chat._id }, { $unset: { deletedAt: 1 } }),
+    LiveChatImage.updateMany({ chatId: chat._id }, { $unset: { deletedAt: 1 } }),
     LiveChatBlock.deleteMany({ chatId: chat._id }),
   ]);
 

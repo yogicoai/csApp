@@ -121,6 +121,24 @@ export function messengerName(via: string | undefined) {
 // 톡톡·카카오톡 고객이 보낸 사진은 상담 대화에 "[사진] <주소>" 글로 남기고, 어드민 화면이 사진으로 보여준다.
 export const TALK_PHOTO_PREFIX = "[사진] ";
 
+// 상담원이 보낸 사진 — 이 서버에 보관하고 "[사진] /api/live-chat-images/<토큰>" 으로 남긴다(lib/liveChatImages).
+// 주소는 도메인 없이 남겨 어느 배포 주소로 열어도 보인다. 토큰을 아는 사람만 열 수 있는 주소라 고객 화면·톡톡 서버도 연다.
+export const LIVE_CHAT_IMAGE_PATH = "/api/live-chat-images/";
+// 상담원이 보낸 사진을 이 서버에 보관하는 기간 — 지나면 지워지고 대화에는 '보관 기간 지남'으로 보인다
+// (고객 카카오톡·톡톡에 간 사진은 그쪽에 그대로 남는다).
+export const LIVE_CHAT_IMAGE_KEEP_DAYS = 90;
+// 한 장 크기 한도 — 화면에서 줄여 보내지만(긴 변 1600px JPEG) 줄이지 않는 GIF 도 이 안이어야 한다.
+// 카카오 일반 사진 5MB · 서버 요청 한도(약 4.5MB)보다 작게 둔다.
+export const LIVE_CHAT_IMAGE_MAX_BYTES = 3_500_000;
+
+// "[사진] <주소>" 글에서 사진 주소를 꺼낸다(사진이 아니면 빈 값) — 외부 주소(https)와 이 서버의 상담 사진 주소만.
+export function photoUrlOf(text: string) {
+  if (!text.startsWith(TALK_PHOTO_PREFIX)) return "";
+  const url = text.slice(TALK_PHOTO_PREFIX.length).trim();
+  if (/^https?:\/\/\S+$/.test(url)) return url;
+  return new RegExp(`^${LIVE_CHAT_IMAGE_PATH}[A-Za-z0-9_-]{16,64}$`).test(url) ? url : "";
+}
+
 const VIA_LABELS: Record<string, string> = {
   cafe24: "자사몰",
   kakao: "카카오톡",

@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { ChatbotUsagePanel } from "@/components/ChatbotUsagePanel";
 
 type GroupBy = "day" | "week" | "month";
 
@@ -199,6 +200,8 @@ export function EngagementDashboard({ faqCount }: { faqCount: number }) {
               </article>
             ))}
           </div>
+
+          <ChatbotUsagePanel />
 
           <div className="dashboard-panel trend-panel">
             <h3>방문·열람·상담·해결 추세</h3>

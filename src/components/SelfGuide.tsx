@@ -30,7 +30,7 @@ import {
 import { RichAnswer } from "@/components/RichAnswer";
 import { getSessionId } from "@/lib/session";
 import type { FaqItem } from "@/lib/sample-data";
-import { rememberVisitSource } from "@/lib/visitSource";
+import { getVisitSource, rememberVisitSource } from "@/lib/visitSource";
 
 // 자사몰(ownmall) 채널에서만 사용하는 가상 카테고리.
 // FAQ 목록에 존재하지 않으며, 카테고리 리스트 최상단에 강제 삽입되어
@@ -149,10 +149,11 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
   useEffect(() => {
     // 링크의 src 파라미터(전화 문자·카카오 메뉴 등)를 첫 방문 때 기억해 실시간 채팅상담 유입 경로로 쓴다.
     rememberVisitSource();
+    // 방문에 들어온 경로(via)를 함께 남긴다 — 'cafe24' 면 자사몰 화면의 챗봇 버튼으로 연 것(대시보드 '자사몰 챗봇 열림').
     void fetch("/api/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ channel, sessionId: getSessionId(), eventType: "visit" }),
+      body: JSON.stringify({ channel, sessionId: getSessionId(), eventType: "visit", metadata: { via: getVisitSource().via } }),
     });
   }, [channel]);
 

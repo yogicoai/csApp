@@ -4,6 +4,7 @@ import { getClientIp, inCidr } from "@/lib/ipBlock";
 import { appendMessage, createVisitorToken, type LiveChatRecord, nextTicketNo } from "@/lib/liveChat";
 import { todayClosureState } from "@/lib/liveChatClosures";
 import { isLiveChatOpen } from "@/lib/liveChatHours";
+import { sentPhotoTextFilter } from "@/lib/liveChatImages";
 import { purchasePlaceLabel, TALK_PHOTO_PREFIX, TALK_VIA } from "@/lib/liveChatOptions";
 import { detectTalkPlace } from "@/lib/talkPurchasePlace";
 import { LiveChat } from "@/models/LiveChat";
@@ -294,13 +295,15 @@ export async function receiveTalkEcho(event: TalkEvent, account: TalkAccount) {
     .lean<LiveChatRecord[]>();
 
   if (recent.length) {
+    // 이 화면에서 보낸 사진의 사본은 사진 주소가 전체 주소나 톡톡 주소로 바뀌어 올 수 있어 우리 사진 글과 따로 짝짓는다.
+    const photo = text.startsWith(TALK_PHOTO_PREFIX);
     const mine = await LiveChatMessage.findOneAndUpdate(
       {
         chatId: { $in: recent.map((chat) => chat._id) },
         sender: "agent",
         "talk.state": { $exists: true },
         "talk.echoed": { $ne: true },
-        text,
+        text: photo ? sentPhotoTextFilter(text.slice(TALK_PHOTO_PREFIX.length).trim()) : text,
         createdAt: { $gte: new Date(now - ECHO_WINDOW_MS) },
       },
       // 사본이 왔다는 건 고객에게 갔다는 뜻 — 응답이 늦어 '못 보냄'으로 적었어도 보냄으로 고친다.
@@ -327,6 +330,10 @@ export async function receiveTalkEcho(event: TalkEvent, account: TalkAccount) {
 const SEND_ERRORS: Record<string, string> = {
   "01": "톡톡 보내기 키가 맞지 않아요. 파트너센터 [보내기 API]의 키(NAVER_TALK_AUTH_KEY)를 확인해 주세요.",
   "02": "톡톡이 보낼 내용을 읽지 못했어요.",
+  // 사진(imageContent) — 톡톡 서버가 사진 주소에서 사진을 받아 간다(10초 안, 20MB 이하, JPG·PNG·GIF).
+  "IMG-01": "톡톡이 사진을 받아 가지 못했어요. 이 서버 주소가 외부에서 열리는지(로컬·잠긴 미리보기 배포는 안 돼요)와 사진 형식(JPG·PNG·GIF)을 확인해 주세요.",
+  "IMG-02": "톡톡이 사진을 받아 가는 데 10초가 넘게 걸려 보내지 못했어요. 잠시 뒤 다시 보내 주세요.",
+  "IMG-03": "사진이 너무 커서(20MB 넘음) 톡톡으로 보내지 못했어요.",
 };
 
 // 톡톡 보내기 API 호출 — 그 상담이 들어온 계정의 보내기 키로. 톡톡은 실패도 HTTP 200 으로 주므로 success 를 본다.
@@ -355,6 +362,15 @@ async function postTalkEvent(
 // 고객 톡톡으로 글 보내기
 export async function sendTalkText(account: TalkAccount, user: string, text: string) {
   await postTalkEvent(account, { event: "send", user, textContent: { text } });
+}
+
+// 고객 톡톡으로 사진 보내기 — imageUrl 은 외부에서 열리는 주소여야 한다(톡톡 서버가 한 번 받아 가 톡톡에 보관, 그 뒤엔 주소가 없어도 됨).
+export async function sendTalkImage(account: TalkAccount, user: string, imageUrl: string) {
+  await postTalkEvent(
+    account,
+    { event: "send", user, imageContent: { imageUrl } },
+    { unreachable: "네이버 톡톡에 연결하지 못했어요. 잠시 뒤 다시 보내 주세요.", rejected: "네이버 톡톡이 사진을 받지 않았어요" },
+  );
 }
 
 // 파트너센터 [상담 완료하기]를 누르면 오는 handover(passThread) — 주도권이 이 프로그램으로 돌아왔다.
@@ -434,17 +450,33 @@ export async function sendTalkClosing(chat: LiveChatRecord, text: string) {
 // 상담원 답변 — 대화에 먼저 '보내는 중'으로 남기고(톡톡 사본이 먼저 와도 짝을 찾게) 톡톡으로 보낸 뒤 결과를 적는다.
 // 못 보낸 답변도 대화에 '못 보냄'으로 남는다(상담원이 다시 보내면 새 메시지).
 export async function replyByTalk(chat: LiveChatRecord, text: string) {
+  const { account, user } = talkTarget(chat);
+  return deliverToTalk(chat, text, () => sendTalkText(account, user, text));
+}
+
+// 상담원 사진 — text 는 대화에 남길 글("[사진] /api/live-chat-images/<토큰>"), imageUrl 은 톡톡 서버가 받아 갈 같은 사진의 전체 주소.
+export async function replyImageByTalk(chat: LiveChatRecord, text: string, imageUrl: string) {
+  const { account, user } = talkTarget(chat);
+  return deliverToTalk(chat, text, () => sendTalkImage(account, user, imageUrl));
+}
+
+function talkTarget(chat: LiveChatRecord) {
   const user = chat.talk?.user;
   if (!user) throw new TalkSendError("톡톡 고객 정보가 없어 보낼 수 없어요.");
   const account = talkAccountByKey(chat.talk?.account ?? "");
   if (!account) throw new TalkSendError("이 상담이 들어온 톡톡 계정의 연결 설정(보내기 키)이 없어요.");
+  return { account, user };
+}
+
+// 보내기 공통 — '보내는 중'으로 남기고 send() 를 부른 뒤 보냄·못 보냄을 적는다.
+async function deliverToTalk(chat: LiveChatRecord, text: string, send: () => Promise<void>) {
   const result = await appendMessage(chat._id, "agent", text, {}, { talk: { state: "sending" } });
   if (!result) return null;
   const { seq } = result.message;
 
   let error = "";
   try {
-    await sendTalkText(account, user, text);
+    await send();
     await LiveChatMessage.updateOne({ chatId: chat._id, seq }, { $set: { "talk.state": "sent" } });
   } catch (cause) {
     error = cause instanceof TalkSendError ? cause.message : "톡톡으로 보내지 못했어요.";

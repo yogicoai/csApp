@@ -24,6 +24,7 @@ import { endKakaoChat, kakaoClosedNote } from "@/lib/kakaoTalk";
 import { sendTalkClosing, takeTalkThread, talkClosedNote, talkOpenKey } from "@/lib/naverTalk";
 import { LiveChat } from "@/models/LiveChat";
 import { LiveChatBlock } from "@/models/LiveChatBlock";
+import { LiveChatImage } from "@/models/LiveChatImage";
 import { LiveChatMessage } from "@/models/LiveChatMessage";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -167,6 +168,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     }
     await Promise.all([
       LiveChatMessage.deleteMany({ chatId: chat._id }),
+      LiveChatImage.deleteMany({ chatId: chat._id }),
       LiveChatBlock.deleteMany({ chatId: chat._id }),
       LiveChat.deleteOne({ _id: chat._id }),
     ]);
@@ -186,6 +188,7 @@ export async function DELETE(request: Request, context: RouteContext) {
   await Promise.all([
     LiveChat.updateOne({ _id: chat._id }, { $set: { deletedAt, deleteReason: reason } }),
     LiveChatMessage.updateMany({ chatId: chat._id }, { $set: { deletedAt } }),
+    LiveChatImage.updateMany({ chatId: chat._id }, { $set: { deletedAt } }),
   ]);
   if (reason === "spam") {
     const until = new Date(deletedAt.getTime() + SPAM_BLOCK_DAYS * 24 * 60 * 60 * 1000);

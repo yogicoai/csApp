@@ -7,6 +7,7 @@ import { isLiveChatOpen, LIVE_CHAT_HOURS_LABEL } from "@/lib/liveChatHours";
 import {
   DEFAULT_INQUIRY_TYPES,
   OTHER_INQUIRY_TYPE,
+  photoUrlOf,
   PURCHASE_PLACES,
   purchasePlaceLabel,
   type PurchasePlace,
@@ -91,6 +92,19 @@ function formatTime(iso: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+// 상담원이 보낸 사진("[사진] <주소>")은 사진으로 — 누르면 원본을 새 창에서 연다. 보관 기간이 지나 안 열리면 안내 글로.
+function AgentMessageText({ text }: { text: string }) {
+  const url = photoUrlOf(text);
+  const [broken, setBroken] = useState(false);
+  if (!url) return <>{text}</>;
+  if (broken) return <>[사진] 보관 기간이 지나 볼 수 없어요</>;
+  return (
+    <a className="live-chat-photo" href={url} target="_blank" rel="noreferrer noopener">
+      <img src={url} alt="상담원이 보낸 사진" loading="lazy" onError={() => setBroken(true)} />
+    </a>
+  );
 }
 
 function subscribeEveryMinute(callback: () => void) {
@@ -725,7 +739,9 @@ export function LiveChatPanel({ channel, entry, memberId, inquiryTypes, onClose 
               key={message.seq}
             >
               {message.sender === "agent" && <span className="live-chat-author">상담원</span>}
-              <div className="live-chat-bubble">{message.text}</div>
+              <div className="live-chat-bubble">
+                {message.sender === "agent" ? <AgentMessageText text={message.text} /> : message.text}
+              </div>
               <time className="live-chat-time">{formatTime(message.createdAt)}</time>
             </div>
           ),

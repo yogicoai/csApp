@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import { appendMessage, createVisitorToken, type LiveChatRecord, nextTicketNo } from "@/lib/liveChat";
 import { todayClosureState } from "@/lib/liveChatClosures";
 import { isLiveChatOpen } from "@/lib/liveChatHours";
+import { CHAT_IMAGE_EXTENSION, type ChatImageType, sentPhotoTextFilter } from "@/lib/liveChatImages";
 import { KAKAO_VIA, purchasePlaceLabel, TALK_PHOTO_PREFIX } from "@/lib/liveChatOptions";
 import { detectTalkPlace } from "@/lib/talkPurchasePlace";
 import { KakaoSignal } from "@/models/KakaoSignal";
@@ -13,7 +14,8 @@ import { LiveChatMessage } from "@/models/LiveChatMessage";
 // 카카오톡 채널 상담톡 — 공식 딜러사 톡브릿지(TalkBridge)를 거쳐 카카오 상담을 실시간 상담으로 받고, 상담원 답을 고객 카카오톡으로 보낸다.
 //  받기: 톡브릿지 센터 [연동 관리 → 개발자 모드]의 웹훅 URL = https://<운영 서버>/api/kakao-talk
 //        요청마다 HMAC 서명(X-Bridge-Signature)을 확인하고, 신호에는 글이 없어 고객 메시지는 조회 API 로 가져온다.
-//  보내기: POST {API}/api/agent/send · 종료 /api/agent/end · 전화번호 요청 /api/agent/personal-info/request (Bearer 연동 키, BrandWrite)
+//  보내기: POST {API}/api/agent/send · 사진 /api/agent/send/attachments · 종료 /api/agent/end · 전화번호 요청 /api/agent/personal-info/request
+//          (Bearer 연동 키, BrandWrite)
 //  톡톡과 달리 종료 API 가 있어, 이 화면에서 종료하면 카카오 상담도 실제로 끝난다.
 //  고객이 보낸 사진은 카카오 CDN 주소로 오고 열흘쯤 지나면 안 열린다(톡브릿지 문서) — 지금은 주소만 남긴다.
 // 문서: https://api.talkbridge.io (개발환경: api.talkbridge-dev.com — 키는 환경마다 따로)
@@ -100,11 +102,20 @@ function clip(text: string, max = MAX_TEXT) {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-// 톡브릿지 API 호출 — 실패는 HTTP 오류이거나 HTTP 200 + ok:false(카카오가 받지 않음)로 온다. 실패면 상담원이 읽을 문장으로 던진다.
-async function talkBridge(
+type TalkBridgeData = Record<string, unknown> & { ok?: boolean; code?: string; message?: string | null };
+
+// 톡브릿지 API 호출 — 응답(봉투)을 그대로 돌려준다. 응답이 없거나 연동 키가 틀리면 상담원이 읽을 문장으로 던진다.
+// form 을 주면 multipart 로 보낸다(첨부 발신 — 경계값이 붙은 Content-Type 은 fetch 가 정한다).
+async function callTalkBridge(
   config: KakaoConfig,
   path: string,
-  { method = "POST", body, query = "" }: { method?: "GET" | "POST"; body?: Record<string, unknown>; query?: string } = {},
+  {
+    method = "POST",
+    body,
+    form,
+    query = "",
+    timeoutMs = 8000,
+  }: { method?: "GET" | "POST"; body?: Record<string, unknown>; form?: FormData; query?: string; timeoutMs?: number } = {},
 ) {
   let response: Response;
   try {
@@ -114,25 +125,36 @@ async function talkBridge(
         Authorization: `Bearer ${config.agentKey}`,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(8000),
+      body: form ?? (body ? JSON.stringify(body) : undefined),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     // 응답을 못 받았을 뿐 카카오에는 갔을 수 있다(톡브릿지 문서: EXCEPTION 은 한 번만 다시 보내기).
     throw new KakaoSendError("EXCEPTION", "카카오(톡브릿지)에서 응답이 오지 않았어요. 고객에게 갔을 수도 있으니 잠시 뒤 대화를 확인하고 필요하면 한 번만 다시 보내 주세요.");
   }
-  const data = (await response.json().catch(() => ({}))) as Record<string, unknown> & {
-    ok?: boolean;
-    code?: string;
-    message?: string | null;
-  };
+  const data = (await response.json().catch(() => ({}))) as TalkBridgeData;
   if (response.status === 401) {
     throw new KakaoSendError("401", "톡브릿지 연동 키(KAKAO_TALKBRIDGE_AGENT_KEY)가 맞지 않아요. 운영·개발환경 키가 섞이지 않았는지도 확인해 주세요.");
   }
-  if (response.ok && data.ok === true) return data;
+  return { response, data };
+}
+
+// 실패 응답 → 상담원이 읽을 문장. 실패는 HTTP 오류이거나 HTTP 200 + ok:false(카카오가 받지 않음)로 온다.
+function requestError(response: Response, data: TalkBridgeData) {
   const code = typeof data.code === "string" && data.code ? data.code : response.ok ? "?" : `HTTP ${response.status}`;
   const said = typeof data.message === "string" && data.message.trim() ? clip(data.message.trim(), 200) : "";
-  throw new KakaoSendError(code, REQUEST_ERRORS[code] ?? (said || `카카오(톡브릿지)가 요청을 받지 않았어요(${code}).`));
+  return new KakaoSendError(code, REQUEST_ERRORS[code] ?? (said || `카카오(톡브릿지)가 요청을 받지 않았어요(${code}).`));
+}
+
+// 톡브릿지 API 호출 — ok:true 가 아니면 던진다.
+async function talkBridge(
+  config: KakaoConfig,
+  path: string,
+  options: { method?: "GET" | "POST"; body?: Record<string, unknown>; query?: string } = {},
+) {
+  const { response, data } = await callTalkBridge(config, path, options);
+  if (response.ok && data.ok === true) return data;
+  throw requestError(response, data);
 }
 
 // 고객의 최근 저널(최신순) — 신호의 seq 와 같은 항목에서 글을 꺼낸다.
@@ -165,6 +187,8 @@ function kakaoCdnUrl(value: string) {
 }
 
 const ATTACHMENT_LINE = /^\[(photo|video|audio|file)\]\s+(\S+)(?:\s+(.*))?$/;
+// 보낸 첨부의 저널 글 — 본문이 없는 첨부 발신은 "[첨부]" 로, 사진은 "[photo] <주소>" 로 보일 수 있다(문서).
+const ATTACHMENT_ECHO = /^\[(첨부|photo|image|file)\]/;
 const ATTACHMENT_LABEL: Record<string, string> = { video: "[동영상] ", audio: "[음성] ", file: "[파일] " };
 
 // 고객 메시지 글 → 상담 대화에 남길 메시지들. 사진은 한 장씩 "[사진] <주소>"(화면이 사진으로 보여 줌), 동영상·음성·파일은
@@ -386,6 +410,24 @@ async function receiveKakaoAgent(signal: KakaoSignalEvent, config: KakaoConfig) 
   const item = await journalItem(config, userKey, seq, "agent");
   const text = item?.text ? clip(item.text) : "";
   if (!text) return;
+  // 이 화면에서 보낸 사진의 사본이 발신 응답(번호)보다 먼저 온 경우 — 저널 글이 우리 글과 달라 글로는 짝을 못 짓는다.
+  // 아직 번호가 없는 가장 오래된 우리 사진과 짝짓는다(번호가 있는 사진은 자기 사본이 번호로 짝을 찾는다).
+  if (chatIds.length && ATTACHMENT_ECHO.test(text)) {
+    const mine = await LiveChatMessage.findOneAndUpdate(
+      {
+        chatId: { $in: chatIds },
+        sender: "agent",
+        "talk.state": { $exists: true },
+        "talk.echoed": { $ne: true },
+        "talk.serial": { $exists: false },
+        text: sentPhotoTextFilter(),
+        createdAt: { $gte: new Date(Date.now() - ECHO_WINDOW_MS) },
+      },
+      { $set: { "talk.echoed": true, "talk.state": "sent", ...(serial ? { "talk.serial": serial } : {}) } },
+      { sort: { createdAt: 1 } },
+    );
+    if (mine) return;
+  }
   if (chatIds.length) {
     // 응답을 못 받아 번호가 없는 답·종료 인사말 — 글로 짝짓는다.
     const mine = await LiveChatMessage.findOneAndUpdate(
@@ -459,13 +501,59 @@ function userKeyOrThrow(chat: LiveChatRecord) {
 export async function replyByKakao(chat: LiveChatRecord, text: string) {
   const config = configOrThrow();
   const userKey = userKeyOrThrow(chat);
+  return deliverToKakao(chat, text, async () => {
+    const data = await talkBridge(config, "/api/agent/send", { body: { brandKey: config.brand, userKey, text } });
+    return typeof data.serial === "string" ? data.serial : "";
+  });
+}
+
+type AttachmentResult = { kind?: string; ok?: boolean; code?: string; serial?: string; message?: string | null };
+
+const ATTACHMENT_ERRORS: Record<string, string> = {
+  IMAGE_TOO_LARGE: "사진이 너무 커서(5MB 넘음) 카카오톡으로 보내지 못했어요. 크기를 줄여 다시 보내 주세요.",
+  UNSUPPORTED_IMAGE: "카카오톡으로 보낼 수 없는 사진이에요. JPG·PNG·GIF 로 저장해 다시 보내 주세요.",
+  "-505": "카카오가 받지 않는 사진이에요(형식·크기). JPG·PNG·GIF 5MB 이하로 다시 보내 주세요.",
+};
+
+// 상담원 사진 — 대화에 먼저 '보내는 중'으로 남기고 톡브릿지 첨부 발신으로 보낸다.
+// imageStyle=plain: 고객이 보낸 사진과 같은 일반 사진 말풍선(탭하면 원본 크기 · 비율 제약 없음, 문서 권장).
+// text 는 대화에 남길 글("[사진] /api/live-chat-images/<토큰>" — 보관본으로 어드민 화면에 보인다).
+export async function replyImageByKakao(chat: LiveChatRecord, text: string, image: { bytes: Buffer; type: ChatImageType }) {
+  const config = configOrThrow();
+  const userKey = userKeyOrThrow(chat);
+  return deliverToKakao(chat, text, async () => {
+    const file = new Uint8Array(image.bytes.byteLength);
+    file.set(image.bytes);
+    const form = new FormData();
+    form.set("brandKey", config.brand);
+    form.set("userKey", userKey);
+    form.set("imageStyle", "plain");
+    form.append("files", new Blob([file], { type: image.type }), `photo.${CHAT_IMAGE_EXTENSION[image.type]}`);
+    // 톡브릿지가 카카오에 올린 뒤 보내므로 글보다 오래 걸린다.
+    const { response, data } = await callTalkBridge(config, "/api/agent/send/attachments", { form, timeoutMs: 25_000 });
+    // 장마다 결과가 따로 온다(최상위 ok 는 한 장이라도 갔으면 true) — 한 장씩 보내므로 첫 결과가 이 사진이다.
+    const item = Array.isArray(data.results) ? (data.results[0] as AttachmentResult | undefined) : undefined;
+    if (item?.ok === true) return typeof item.serial === "string" ? item.serial : "";
+    if (item) {
+      const code = item.code || "?";
+      const said = typeof item.message === "string" && item.message.trim() ? clip(item.message.trim(), 200) : "";
+      throw new KakaoSendError(code, said || ATTACHMENT_ERRORS[code] || REQUEST_ERRORS[code] || `카카오톡으로 사진을 보내지 못했어요(${code}).`);
+    }
+    if (response.ok && data.ok === true) return "";
+    const code = typeof data.code === "string" ? data.code : "";
+    if (ATTACHMENT_ERRORS[code]) throw new KakaoSendError(code, ATTACHMENT_ERRORS[code]);
+    throw requestError(response, data);
+  });
+}
+
+// 보내기 공통 — '보내는 중'으로 남기고 send()(성공이면 톡브릿지 발신 번호)를 부른 뒤 보냄·못 보냄을 적는다.
+async function deliverToKakao(chat: LiveChatRecord, text: string, send: () => Promise<string>) {
   const result = await appendMessage(chat._id, "agent", text, {}, { talk: { state: "sending" } });
   if (!result) return null;
   const { seq } = result.message;
 
   try {
-    const data = await talkBridge(config, "/api/agent/send", { body: { brandKey: config.brand, userKey, text } });
-    const serial = typeof data.serial === "string" ? data.serial : "";
+    const serial = await send();
     await LiveChatMessage.updateOne({ chatId: chat._id, seq }, { $set: { "talk.state": "sent", ...(serial ? { "talk.serial": serial } : {}) } });
   } catch (cause) {
     const error = cause instanceof KakaoSendError ? cause.message : "카카오톡으로 보내지 못했어요.";

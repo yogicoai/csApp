@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ImagePlus,
   Loader2,
   MessageCircle,
   Phone,
@@ -34,8 +35,11 @@ import {
   deleteReasonLabel,
   isMessengerVia,
   KAKAO_VIA,
+  LIVE_CHAT_IMAGE_KEEP_DAYS,
+  LIVE_CHAT_IMAGE_MAX_BYTES,
   messengerName,
   outcomeLabel,
+  photoUrlOf,
   purchasePlaceLabel,
   TALK_PHOTO_PREFIX,
   TALK_VIA,
@@ -298,16 +302,80 @@ function formatPhoneText(digits: string) {
   return /^01\d{8,9}$/.test(digits) ? digits.replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3") : digits;
 }
 
-// 톡톡·카카오 고객이 보낸 사진("[사진] <주소>")은 사진으로 보여 주고, 누르면 원본을 새 창에서 연다.
-function MessageText({ text }: { text: string }) {
-  const url = text.startsWith(TALK_PHOTO_PREFIX) ? text.slice(TALK_PHOTO_PREFIX.length).trim() : "";
-  if (!/^https?:\/\//.test(url)) return <>{text}</>;
+// 사진 메시지("[사진] <주소>") — 톡톡·카카오 고객이 보낸 사진과 상담원이 보낸 사진을 사진으로 보여 주고, 누르면 원본을 새 창에서 연다.
+// 주소가 더는 열리지 않으면(카카오 사진은 열흘쯤, 상담원이 보낸 사진은 보관 기간이 지나면) 안내 글로 바꾼다.
+function MessageText({ text, mine }: { text: string; mine: boolean }) {
+  const url = photoUrlOf(text);
+  const [broken, setBroken] = useState(false);
+  if (!url) return <>{text}</>;
+  if (broken) {
+    return (
+      <span className="lc-photo-gone">
+        [사진] {mine ? `보관 기간(${LIVE_CHAT_IMAGE_KEEP_DAYS}일)이 지나 볼 수 없어요` : "사진을 불러오지 못했어요 — 보관 기간이 지났을 수 있어요"}
+      </span>
+    );
+  }
   return (
     <a className="lc-photo" href={url} target="_blank" rel="noreferrer noopener">
-      <img src={url} alt="고객이 보낸 사진" loading="lazy" />
+      <img src={url} alt={mine ? "상담원이 보낸 사진" : "고객이 보낸 사진"} loading="lazy" onError={() => setBroken(true)} />
       <span>사진 원본 보기</span>
     </a>
   );
+}
+
+// 보낼 사진 고르기 — 고른 사진은 답변창 위에 미리 보기로 쌓이고 [보내기]를 누르면 한 장씩 간다.
+type PendingImage = { id: string; blob: Blob; name: string; previewUrl: string };
+const MAX_PENDING_IMAGES = 10;
+// 화면에서 줄여 보낸다 — 긴 변 1600px. 이미 작고 가벼운 JPG·PNG 는 그대로(화면 캡처 글씨가 뭉개지지 않게).
+const IMAGE_MAX_SIDE = 1600;
+const IMAGE_KEEP_BYTES = 1_500_000;
+
+function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number) {
+  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+}
+
+// 고른 파일 → 보낼 사진(JPG·PNG·GIF). 안 되면 상담원이 읽을 문장을 던진다.
+async function prepareImage(file: File): Promise<Blob> {
+  if (file.type === "image/gif") {
+    if (file.size > LIVE_CHAT_IMAGE_MAX_BYTES) throw new Error(`GIF 가 너무 커요(${(LIVE_CHAT_IMAGE_MAX_BYTES / 1_000_000).toFixed(1)}MB까지).`);
+    return file;
+  }
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error(`${file.name || "이 파일"}은(는) 열 수 없는 사진이에요. JPG·PNG 로 저장해 다시 올려 주세요.`);
+  }
+  try {
+    const { width, height } = bitmap;
+    const plain = file.type === "image/jpeg" || file.type === "image/png";
+    if (plain && file.size <= IMAGE_KEEP_BYTES && Math.max(width, height) <= IMAGE_MAX_SIDE) return file;
+    const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("사진을 줄이지 못했어요. 다시 시도해 주세요.");
+    // PNG 화면 캡처는 PNG 로 두고, 너무 크면 JPG 로. JPG 로 바꿀 때 투명한 부분은 흰색으로.
+    if (file.type === "image/png") {
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const png = await canvasBlob(canvas, "image/png");
+      if (png && png.size <= IMAGE_KEEP_BYTES) return png;
+    }
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const jpeg = await canvasBlob(canvas, "image/jpeg", 0.86);
+    if (!jpeg) throw new Error("사진을 줄이지 못했어요. 다시 시도해 주세요.");
+    if (jpeg.size > LIVE_CHAT_IMAGE_MAX_BYTES) throw new Error("사진이 너무 커요. 더 작은 사진으로 보내 주세요.");
+    return jpeg;
+  } finally {
+    bitmap.close();
+  }
+}
+
+function imageFilesOf(list: FileList | File[] | null | undefined) {
+  return Array.from(list ?? []).filter((file) => file.type.startsWith("image/"));
 }
 
 function formatDateTime(iso: string) {
@@ -459,6 +527,13 @@ export function AdminLiveChat({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState("");
+  // 보낼 사진(미리 보기) · 사진을 줄이는 중 · 지금 보내는 사진 · 대화 칸에 사진을 끌어온 중
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  const [preparing, setPreparing] = useState(false);
+  const [uploadingId, setUploadingId] = useState("");
+  const [dragOver, setDragOver] = useState(false);
+  const pendingRef = useRef<PendingImage[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   // 상담 결과 고르기 — close: 결과를 고르면 종료, edit: 종료된 상담의 결과만 변경
   const [outcomePicker, setOutcomePicker] = useState<"close" | "edit" | null>(null);
   const [outcomeMemo, setOutcomeMemo] = useState("");
@@ -662,6 +737,18 @@ export function AdminLiveChat({
     }
   }, [alertCount, talkAlertCount, kakaoAlertCount]);
 
+  // 미리 보기 주소(blob:)는 쓰지 않게 되면 돌려준다 — 화면을 떠날 때 남은 것도.
+  useEffect(() => {
+    pendingRef.current = pendingImages;
+  }, [pendingImages]);
+  useEffect(() => () => pendingRef.current.forEach((image) => URL.revokeObjectURL(image.previewUrl)), []);
+
+  const clearPendingImages = useCallback(() => {
+    pendingRef.current.forEach((image) => URL.revokeObjectURL(image.previewUrl));
+    pendingRef.current = [];
+    setPendingImages([]);
+  }, []);
+
   const selectChat = useCallback((chat: ChatSummary) => {
     if (chat.id === selectedRef.current) return;
     selectedRef.current = chat.id;
@@ -671,12 +758,13 @@ export function AdminLiveChat({
     setSelectedCaution(undefined);
     setMessages([]);
     setDraft("");
+    clearPendingImages();
     setAssetError("");
     setChatError("");
     setOutcomePicker(null);
     setOutcomeMemo("");
     setDeletePicker(false);
-  }, []);
+  }, [clearPendingImages]);
 
   // 고객 조회에서 고른 상담 — 검색 결과에 나오면 한 번 연다.
   const pendingChatRef = useRef(initialChatId);
@@ -692,13 +780,28 @@ export function AdminLiveChat({
     setAnswered(await Notification.requestPermission());
   }
 
+  // 보내기 — 글이 있으면 글 먼저, 그다음 사진을 고른 순서대로 한 장씩. 하나라도 못 보내면 거기서 멈춘다
+  // (못 보낸 글·사진은 다시 보낼 수 있게 답변창·미리 보기에 그대로 남는다).
   async function sendReply(event?: React.FormEvent) {
     event?.preventDefault();
     const id = selectedId;
     const text = draft.trim();
-    if (!id || !text || sending || closed) return;
+    const images = pendingImages;
+    if (!id || (!text && images.length === 0) || sending || preparing || closed) return;
     setSending(true);
     setChatError("");
+    try {
+      if (text && !(await postReplyText(id, text))) return;
+      for (const image of images) {
+        if (!(await postReplyImage(id, image))) return;
+      }
+    } finally {
+      setSending(false);
+      setUploadingId("");
+    }
+  }
+
+  async function postReplyText(id: string, text: string) {
     try {
       const response = await fetch(`/api/admin/live-chats/${id}/messages`, {
         method: "POST",
@@ -706,22 +809,128 @@ export function AdminLiveChat({
         body: JSON.stringify({ text }),
       });
       const body = await response.json().catch(() => ({}));
-      if (selectedRef.current !== id) return;
+      if (selectedRef.current !== id) return false;
       if (!response.ok) {
         // 톡톡으로 못 보낸 답변은 대화에 '못 보냄'으로 남는다 — 바로 보여 주고, 글은 다시 보낼 수 있게 그대로 둔다.
         if (body.message) applyMessages([body.message]);
         setChatError(body.error ?? "답변을 보내지 못했습니다.");
-        return;
+        return false;
       }
       applyMessages([body.message]);
       setSelected(body.chat);
       setDraft("");
       void loadList();
+      return true;
     } catch {
       setChatError("답변을 보내지 못했습니다.");
-    } finally {
-      setSending(false);
+      return false;
     }
+  }
+
+  async function postReplyImage(id: string, image: PendingImage) {
+    setUploadingId(image.id);
+    const form = new FormData();
+    form.append("file", image.blob, image.name);
+    try {
+      const response = await fetch(`/api/admin/live-chats/${id}/attachments`, { method: "POST", body: form });
+      const body = await response.json().catch(() => ({}));
+      if (selectedRef.current !== id) return false;
+      if (!response.ok) {
+        // 메신저로 못 보낸 사진도 대화에 '못 보냄'으로 남는다. 미리 보기에는 남겨 [보내기]로 다시 보낼 수 있게 한다.
+        if (body.message) applyMessages([body.message]);
+        setChatError(body.error ?? (response.status === 413 ? "사진이 너무 커서 보내지 못했어요." : "사진을 보내지 못했어요."));
+        return false;
+      }
+      applyMessages([body.message]);
+      setSelected(body.chat);
+      removePendingImage(image.id);
+      void loadList();
+      return true;
+    } catch {
+      setChatError("사진을 보내지 못했어요.");
+      return false;
+    }
+  }
+
+  // 고른 사진을 줄여 미리 보기에 쌓는다(한 번에 MAX_PENDING_IMAGES 장까지). 줄이는 사이 다른 상담으로 옮겼으면 버린다.
+  async function addImages(files: File[]) {
+    if (!files.length) return;
+    const id = selectedRef.current;
+    if (!id) return;
+    if (closed) {
+      setChatError("종료된 상담입니다. 다시 열고 보내 주세요.");
+      return;
+    }
+    const room = MAX_PENDING_IMAGES - pendingRef.current.length;
+    if (room <= 0) {
+      setChatError(`사진은 한 번에 ${MAX_PENDING_IMAGES}장까지 보낼 수 있어요.`);
+      return;
+    }
+    setPreparing(true);
+    setChatError("");
+    const added: PendingImage[] = [];
+    const problems: string[] = [];
+    for (const file of files.slice(0, room)) {
+      try {
+        const blob = await prepareImage(file);
+        const ext = blob.type === "image/png" ? "png" : blob.type === "image/gif" ? "gif" : "jpg";
+        added.push({
+          id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          blob,
+          name: `photo.${ext}`,
+          previewUrl: URL.createObjectURL(blob),
+        });
+      } catch (error) {
+        problems.push(error instanceof Error ? error.message : "사진을 준비하지 못했어요.");
+      }
+    }
+    setPreparing(false);
+    if (selectedRef.current !== id) {
+      added.forEach((image) => URL.revokeObjectURL(image.previewUrl));
+      return;
+    }
+    if (files.length > room) problems.push(`사진은 한 번에 ${MAX_PENDING_IMAGES}장까지 보낼 수 있어요.`);
+    if (added.length) {
+      pendingRef.current = [...pendingRef.current, ...added];
+      setPendingImages(pendingRef.current);
+    }
+    if (problems.length) setChatError(problems[0]);
+  }
+
+  function removePendingImage(imageId: string) {
+    const target = pendingRef.current.find((image) => image.id === imageId);
+    if (target) URL.revokeObjectURL(target.previewUrl);
+    pendingRef.current = pendingRef.current.filter((image) => image.id !== imageId);
+    setPendingImages(pendingRef.current);
+  }
+
+  // 답변창에 붙여넣은 사진(화면 캡처 등) — 글이 함께 복사된 경우(엑셀 칸 등)는 글로 붙여 넣는다.
+  function onReplyPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const files = imageFilesOf(event.clipboardData.files);
+    if (!files.length || event.clipboardData.getData("text/plain")) return;
+    event.preventDefault();
+    void addImages(files);
+  }
+
+  // 대화 칸에 사진 파일을 끌어다 놓기
+  function onConvDragOver(event: React.DragEvent<HTMLDivElement>) {
+    if (!selected || closed || !Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    if (!dragOver) setDragOver(true);
+  }
+
+  function onConvDragLeave(event: React.DragEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false);
+  }
+
+  function onConvDrop(event: React.DragEvent<HTMLDivElement>) {
+    if (!selected || closed || !Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    setDragOver(false);
+    const files = imageFilesOf(event.dataTransfer.files);
+    if (files.length) void addImages(files);
+    else setChatError("사진 파일만 보낼 수 있어요.");
   }
 
   // 거르기를 바꾸면 주소(?via=)도 맞춰 둔다 — 새로고침하거나 메뉴로 다시 들어와도 같은 목록이 보이게.
@@ -1065,7 +1274,10 @@ export function AdminLiveChat({
               <li key={chat.id}>
                 <button
                   type="button"
-                  className={chat.id === selectedId ? "lc-item active" : "lc-item"}
+                  // 카카오 상담톡은 노란빛으로 — 목록에서 한눈에 나뉘게
+                  className={["lc-item", chat.id === selectedId && "active", chat.source?.via === KAKAO_VIA && "is-kakao"]
+                    .filter(Boolean)
+                    .join(" ")}
                   onClick={() => selectChat(chat)}
                 >
                   <span className="lc-item-top">
@@ -1118,7 +1330,12 @@ export function AdminLiveChat({
           </ul>
         </aside>
 
-        <div className="lc-conv">
+        <div
+          className={dragOver ? "lc-conv is-drop" : "lc-conv"}
+          onDragOver={onConvDragOver}
+          onDragLeave={onConvDragLeave}
+          onDrop={onConvDrop}
+        >
           {!selected ? (
             <div className="lc-placeholder">
               <MessageCircle size={28} />
@@ -1365,7 +1582,7 @@ export function AdminLiveChat({
                           message.delivery === "failed" ? "lc-bubble is-failed" : message.deleted ? "lc-bubble is-deleted" : "lc-bubble"
                         }
                       >
-                        <MessageText text={message.text} />
+                        <MessageText text={message.text} mine={message.sender === "agent"} />
                       </div>
                       <time>{formatDateTime(message.createdAt)}</time>
                       {message.delivery === "sending" && (
@@ -1414,12 +1631,64 @@ export function AdminLiveChat({
                 ))}
               </div>
 
+              {pendingImages.length > 0 && (
+                <div className="lc-attachments" aria-label="보낼 사진">
+                  {pendingImages.map((image) => (
+                    <span key={image.id} className={image.id === uploadingId ? "lc-attachment is-uploading" : "lc-attachment"}>
+                      <img src={image.previewUrl} alt="보낼 사진 미리 보기" />
+                      {image.id === uploadingId ? (
+                        <Loader2 size={18} className="spin-icon" />
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label="이 사진 빼기"
+                          disabled={sending}
+                          onClick={() => removePendingImage(image.id)}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                  <p>
+                    사진 {pendingImages.length}장 —{" "}
+                    {sending
+                      ? "보내는 중…"
+                      : `[보내기]를 누르면 ${
+                          selected.source.via === TALK_VIA ? "고객 톡톡으로" : selected.source.via === KAKAO_VIA ? "고객 카카오톡으로" : "고객 화면에"
+                        } 한 장씩 가요`}
+                  </p>
+                </div>
+              )}
+
               <form className="lc-reply" onSubmit={sendReply}>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    void addImages(imageFilesOf(event.target.files));
+                    event.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  className="lc-attach"
+                  aria-label="사진 첨부"
+                  title="사진 첨부 — 화면 캡처를 답변창에 붙여넣거나 사진 파일을 대화 칸에 끌어다 놓아도 돼요"
+                  disabled={closed || sending || preparing}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {preparing ? <Loader2 size={18} className="spin-icon" /> : <ImagePlus size={18} />}
+                </button>
                 <textarea
                   ref={replyRef}
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={onKeyDown}
+                  onPaste={onReplyPaste}
                   disabled={closed}
                   maxLength={1000}
                   rows={3}
@@ -1433,7 +1702,7 @@ export function AdminLiveChat({
                           : "답변 입력 (Enter 전송 · Shift+Enter 줄바꿈)"
                   }
                 />
-                <button type="submit" disabled={closed || sending || !draft.trim()}>
+                <button type="submit" disabled={closed || sending || preparing || (!draft.trim() && pendingImages.length === 0)}>
                   {sending ? <Loader2 size={16} className="spin-icon" /> : <Send size={16} />}
                   보내기
                 </button>
