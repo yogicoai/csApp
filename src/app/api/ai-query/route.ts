@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { splitAnswerImages } from "@/lib/answerImages";
 import { connectDB } from "@/lib/db";
 import { filterFaqsByChannel } from "@/lib/faqVisibility";
 import { isBlockedIp } from "@/lib/ipBlock";
@@ -335,8 +336,11 @@ function scoreClaim(
 }
 
 // 근거 컨텍스트가 길수록 첫 토큰 지연(prefill)이 커지므로 답변 길이를 제한한다.
+// 사진 줄('사진: 주소')은 잘리지 않게 글과 나눠 맨 뒤에 붙인다 — AI 가 답에 그대로 옮겨 적을 수 있게.
 function clipAnswer(answer: string) {
-  return answer.length > 700 ? `${answer.slice(0, 700)}…` : answer;
+  const { text, images } = splitAnswerImages(answer);
+  const clipped = text.length > 700 ? `${text.slice(0, 700)}…` : text;
+  return [clipped, ...images].join("\n");
 }
 
 function buildClaimContext(claims: ClaimItem[]) {
@@ -362,7 +366,7 @@ function buildGroundingContext(rankedFaqs: Array<{ faq: Awaited<ReturnType<typeo
 }
 
 const ANSWER_INSTRUCTIONS =
-  "당신은 Yogibo 고객센터 FAQ 안내 AI입니다. 반드시 제공된 FAQ 근거와 고객 사례 응대 안에서만 한국어로 답변하세요. 근거에 없는 내용은 추측하지 말고 상담 연결을 안내하세요. 서로 충돌하면 가장 직접적으로 관련된 근거를 우선하고, 불확실하면 단정하지 마세요. 가격, 일정, 정책은 근거에 적힌 내용만 말하세요. URL이 있으면 새로 만들거나 바꾸지 말고 원문 URL만 유지하세요. 핵심만 3문장 이내로, 군더더기 없이 친절하게 답하세요.";
+  "당신은 Yogibo 고객센터 FAQ 안내 AI입니다. 반드시 제공된 FAQ 근거와 고객 사례 응대 안에서만 한국어로 답변하세요. 근거에 없는 내용은 추측하지 말고 상담 연결을 안내하세요. 서로 충돌하면 가장 직접적으로 관련된 근거를 우선하고, 불확실하면 단정하지 마세요. 가격, 일정, 정책은 근거에 적힌 내용만 말하세요. URL이 있으면 새로 만들거나 바꾸지 말고 원문 URL만 유지하세요. 핵심만 3문장 이내로, 군더더기 없이 친절하게 답하세요. 답의 근거로 쓴 FAQ·사례 답변에 '사진: https://…' 줄이 있으면 답변 맨 끝에 그 줄을 한 글자도 바꾸지 말고 따로 한 줄씩 그대로 붙이세요(문장 수에 세지 않음). 답에 쓰지 않은 근거의 사진 줄은 붙이지 마세요.";
 
 // Claude(Anthropic) 스트리밍을 받아 텍스트 델타를 콜백으로 흘려보낸다.
 // got: 답변 글자가 하나라도 왔는지 / stopReason: 끝난 이유(refusal 이면 안전 분류기가 거절 — Haiku 5.5 는 서버 대체 모델 없음).

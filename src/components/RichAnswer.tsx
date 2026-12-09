@@ -1,14 +1,19 @@
 "use client";
 
 import { ExternalLink } from "lucide-react";
+import { useState } from "react";
+import { answerImageSrc, FAQ_IMAGE_LABEL } from "@/lib/answerImages";
 
 type RichAnswerProps = {
   text: string;
+  // AI 답변을 받는 중 — 아직 다 안 온 마지막 줄의 사진 주소는 그리지 않는다(반쪽 주소로 사진을 부르지 않게).
+  streaming?: boolean;
 };
 
 type AnswerPart =
   | { type: "text"; text: string }
   | { type: "link"; label: string; url: string }
+  | { type: "image"; src: string; caption: string }
   | { type: "youtube"; label: string; url: string; embedUrl: string };
 
 const urlPattern = /(https?:\/\/[^\s]+)/g;
@@ -56,6 +61,12 @@ function labelForUrl(line: string, url: string) {
   return "자세히 보기";
 }
 
+// 사진 줄의 이름표('설명: 주소' 의 설명) — '사진'·'이미지' 처럼 뜻 없는 이름표는 캡션으로 쓰지 않는다.
+function imageCaption(line: string) {
+  const caption = line.match(/[*\-\s]*([^:：\n]+?)(?:\s*[:：]\s*)https?:\/\//)?.[1]?.trim() ?? "";
+  return caption === FAQ_IMAGE_LABEL || caption === "이미지" || caption === "사진 보기" ? "" : caption;
+}
+
 function isSupportChannelLink(line: string, url: string, label: string) {
   const target = `${line} ${url} ${label}`.toLowerCase();
 
@@ -69,10 +80,12 @@ function isSupportChannelLink(line: string, url: string, label: string) {
   );
 }
 
-function parseAnswer(text: string): AnswerPart[] {
+function parseAnswer(text: string, streaming = false): AnswerPart[] {
   const parts: AnswerPart[] = [];
+  const lines = text.split("\n");
 
-  for (const line of text.split("\n")) {
+  for (const [lineIndex, line] of lines.entries()) {
+    const unfinished = streaming && lineIndex === lines.length - 1;
     const matches = Array.from(line.matchAll(urlPattern));
 
     if (matches.length === 0) {
@@ -90,6 +103,13 @@ function parseAnswer(text: string): AnswerPart[] {
 
     for (const match of matches) {
       const url = cleanUrl(match[0]);
+      const imageSrc = answerImageSrc(url);
+
+      if (imageSrc) {
+        if (!unfinished) parts.push({ type: "image", src: imageSrc, caption: imageCaption(line) });
+        continue;
+      }
+
       const embedUrl = youtubeEmbedUrl(url);
       const label = labelForUrl(line, url);
 
@@ -108,14 +128,18 @@ function parseAnswer(text: string): AnswerPart[] {
   return parts;
 }
 
-export function RichAnswer({ text }: RichAnswerProps) {
-  const parts = parseAnswer(text);
+export function RichAnswer({ text, streaming = false }: RichAnswerProps) {
+  const parts = parseAnswer(text, streaming);
 
   return (
     <div className="rich-answer">
       {parts.map((part, index) => {
         if (part.type === "text") {
           return <p key={`${part.type}-${index}`}>{part.text}</p>;
+        }
+
+        if (part.type === "image") {
+          return <AnswerImage key={`${part.type}-${index}-${part.src}`} src={part.src} caption={part.caption} />;
         }
 
         if (part.type === "youtube") {
@@ -143,5 +167,19 @@ export function RichAnswer({ text }: RichAnswerProps) {
         );
       })}
     </div>
+  );
+}
+
+// 답변 속 사진 — 누르면 원본을 새 창으로. 못 불러오면(지워졌거나 주소가 틀림) 아무것도 안 보인다.
+function AnswerImage({ src, caption }: { src: string; caption: string }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return null;
+  return (
+    <figure className="answer-image">
+      <a href={src} target="_blank" rel="noreferrer noopener">
+        <img src={src} alt={caption || "안내 사진"} loading="lazy" onError={() => setBroken(true)} />
+      </a>
+      {caption && <figcaption>{caption}</figcaption>}
+    </figure>
   );
 }

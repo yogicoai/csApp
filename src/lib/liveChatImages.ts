@@ -16,7 +16,7 @@ export const CHAT_IMAGE_EXTENSION: Record<ChatImageType, string> = {
   "image/gif": "gif",
 };
 
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+export const IMAGE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 // 파일 앞부분(형식 표시 바이트)으로 판별한다 — 파일 이름·브라우저가 붙인 형식은 믿지 않는다.
@@ -30,16 +30,18 @@ export function sniffImageType(bytes: Uint8Array): ChatImageType | "" {
   return "";
 }
 
-// 업로드된 사진 확인 — 되면 { bytes, type }, 안 되면 상담원이 읽을 문장({ error }).
-export async function readChatImage(file: FormDataEntryValue | null) {
-  if (!(file instanceof File) || file.size === 0) return { error: "보낼 사진을 골라 주세요." } as const;
+// 업로드된 사진 확인 — 되면 { bytes, type }, 안 되면 사람이 읽을 문장({ error }).
+// use: "send" = 실시간 상담에서 보내기, "upload" = FAQ 답변에 올리기(문장만 다르다).
+export async function readChatImage(file: FormDataEntryValue | null, use: "send" | "upload" = "send") {
+  const [pick, retry] = use === "send" ? ["보낼", "보내"] : ["올릴", "올려"];
+  if (!(file instanceof File) || file.size === 0) return { error: `${pick} 사진을 골라 주세요.` } as const;
   if (file.size > LIVE_CHAT_IMAGE_MAX_BYTES) {
     const mb = (LIVE_CHAT_IMAGE_MAX_BYTES / 1_000_000).toFixed(1);
-    return { error: `사진이 너무 커요(한 장 ${mb}MB까지). 크기를 줄여 다시 보내 주세요.` } as const;
+    return { error: `사진이 너무 커요(한 장 ${mb}MB까지). 크기를 줄여 다시 ${retry} 주세요.` } as const;
   }
   const bytes = Buffer.from(await file.arrayBuffer());
   const type = sniffImageType(bytes);
-  if (!type) return { error: "JPG·PNG·GIF 사진만 보낼 수 있어요." } as const;
+  if (!type) return { error: `JPG·PNG·GIF 사진만 ${pick} 수 있어요.` } as const;
   return { bytes, type } as const;
 }
 
@@ -85,17 +87,20 @@ export function sentPhotoTextFilter(echoUrl = "") {
 
 // 보관한 사진 꺼내기 — 없거나(보관 기간 지남·영구 삭제) 토큰 형식이 틀리면 null.
 export async function findChatImage(token: string) {
-  if (!TOKEN_PATTERN.test(token)) return null;
+  if (!IMAGE_TOKEN_PATTERN.test(token)) return null;
   await connectDB();
   const doc = await LiveChatImage.findOne({ token }, { data: 1, contentType: 1 }).lean<{
     data?: Buffer | { buffer: ArrayBufferLike | Uint8Array };
     contentType?: string;
   } | null>();
   if (!doc?.data || !doc.contentType) return null;
-  // lean 으로 읽으면 Buffer 대신 BSON Binary 로 올 수 있다.
-  const raw = doc.data;
+  return { bytes: imageBytesOf(doc.data), contentType: doc.contentType };
+}
+
+// DB 에서 꺼낸 사진 바이트 → 응답에 쓸 Uint8Array. lean 으로 읽으면 Buffer 대신 BSON Binary 로 올 수 있다.
+export function imageBytesOf(raw: Buffer | { buffer: ArrayBufferLike | Uint8Array }) {
   const source = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.buffer instanceof Uint8Array ? raw.buffer : new Uint8Array(raw.buffer));
   const bytes = new Uint8Array(source.byteLength);
   bytes.set(source);
-  return { bytes, contentType: doc.contentType };
+  return bytes;
 }

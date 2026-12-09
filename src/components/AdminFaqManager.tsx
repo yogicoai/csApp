@@ -1,8 +1,11 @@
 "use client";
 
-import { Bot, ChevronDown, Loader2, Pencil, Plus, Search, Send, Trash2, X } from "lucide-react";
+import { Bot, ChevronDown, ImagePlus, Loader2, Pencil, Plus, Search, Send, Trash2, X } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { RichAnswer } from "@/components/RichAnswer";
+import { countAnswerImages } from "@/lib/answerImages";
+import { imageFileName, imageFilesOf, prepareImage } from "@/lib/imagePrep";
 import type { ClaimItem } from "@/lib/repositories/claimRepository";
 import type { FaqItem } from "@/lib/sample-data";
 
@@ -57,6 +60,65 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
   const [newSubcategory, setNewSubcategory] = useState(false);
   const isEditing = Boolean(form.id);
   const isClaimEditing = form.source === "claim";
+  const answerRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  // 답변 칸에서 마지막으로 커서가 있던 자리 — [사진 넣기] 버튼을 누르면 칸에서 포커스가 빠지므로 따로 기억한다.
+  const caretRef = useRef<number | null>(null);
+  const [imageUploading, setImageUploading] = useState(0);
+  const answerImageCount = countAnswerImages(form.answer);
+
+  // 답변에 사진 넣기 — 줄여서 올리고, 돌려받은 '사진: 주소' 줄을 커서 자리(없으면 맨 끝)에 한 줄로 끼워 넣는다.
+  async function addAnswerImages(files: File[]) {
+    if (!files.length || imageUploading) return;
+    setImageUploading(files.length);
+    setMessage("");
+    const lines: string[] = [];
+    let problem = "";
+    for (const file of files) {
+      try {
+        const blob = await prepareImage(file);
+        const body = new FormData();
+        body.append("file", blob, imageFileName(blob));
+        const response = await fetch("/api/admin/faq-images", { method: "POST", body });
+        const data = (await response.json().catch(() => null)) as { line?: string; error?: string } | null;
+        if (!response.ok || !data?.line) throw new Error(data?.error || "사진을 올리지 못했어요.");
+        lines.push(data.line);
+      } catch (error) {
+        problem ||= error instanceof Error ? error.message : "사진을 올리지 못했어요.";
+      }
+      setImageUploading((count) => Math.max(0, count - 1));
+    }
+    setImageUploading(0);
+    if (lines.length) {
+      const caret = caretRef.current;
+      setForm((current) => {
+        const at = caret === null ? current.answer.length : Math.min(caret, current.answer.length);
+        const before = current.answer.slice(0, at);
+        const after = current.answer.slice(at);
+        const block = lines.join("\n");
+        const head = before && !before.endsWith("\n") ? "\n" : "";
+        const tail = after && !after.startsWith("\n") ? "\n" : "";
+        return { ...current, answer: `${before}${head}${block}${tail}${after}` };
+      });
+    }
+    if (problem) setMessage(problem);
+    else if (lines.length) setMessage(`사진 ${lines.length}장을 답변에 넣었어요. [${isClaimEditing ? "클레임 저장" : isEditing ? "수정 저장" : "FAQ 추가"}]를 눌러야 고객 화면에 보여요.`);
+  }
+
+  // 답변 칸에 붙여넣은 사진(화면 캡처) — 글이 함께 복사된 경우는 글로 붙여 넣는다.
+  function onAnswerPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const files = imageFilesOf(event.clipboardData.files);
+    if (!files.length || event.clipboardData.getData("text/plain")) return;
+    event.preventDefault();
+    void addAnswerImages(files);
+  }
+
+  function onAnswerDrop(event: React.DragEvent<HTMLTextAreaElement>) {
+    const files = imageFilesOf(event.dataTransfer.files);
+    if (!files.length) return;
+    event.preventDefault();
+    void addAnswerImages(files);
+  }
 
   const [openCats, setOpenCats] = useState<Set<string>>(new Set());
   const [claimSectionOpen, setClaimSectionOpen] = useState(false);
@@ -221,6 +283,7 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
   }
 
   function resetForm() {
+    caretRef.current = null;
     setForm(emptyForm);
     setNewCategory(false);
     setNewSubcategory(false);
@@ -295,6 +358,7 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
   );
 
   function editFaq(faq: FaqItem) {
+    caretRef.current = null;
     setNewCategory(false);
     setNewSubcategory(false);
     setForm({
@@ -311,6 +375,7 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
   }
 
   function editClaim(claim: ClaimItem) {
+    caretRef.current = null;
     setNewCategory(false);
     setNewSubcategory(false);
     setForm({
@@ -597,12 +662,45 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
           <label>
             답변
             <textarea
+              ref={answerRef}
               value={form.answer}
               onChange={(event) => setForm((current) => ({ ...current, answer: event.target.value }))}
+              onPaste={onAnswerPaste}
+              onDrop={onAnswerDrop}
+              onSelect={(event) => {
+                caretRef.current = event.currentTarget.selectionEnd;
+              }}
               required
               rows={6}
             />
           </label>
+          <div className="faq-answer-images">
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(event) => {
+                void addAnswerImages(imageFilesOf(event.target.files));
+                event.target.value = "";
+              }}
+            />
+            <button type="button" disabled={imageUploading > 0} onClick={() => imageInputRef.current?.click()}>
+              {imageUploading > 0 ? <Loader2 size={15} className="spin-icon" /> : <ImagePlus size={15} />}
+              {imageUploading > 0 ? `사진 올리는 중… (${imageUploading}장)` : "사진 넣기"}
+            </button>
+            <span className="form-help">
+              화면 캡처를 답변 칸에 붙여넣거나 사진 파일을 끌어다 놓아도 돼요. 커서 자리에 <strong>사진: 주소</strong> 한 줄이 들어가고,
+              고객 화면에는 그 자리에 사진이 보여요. 그 줄을 지우면 사진도 빠져요. 주소·전화번호 같은 개인정보는 가리고 올려 주세요.
+            </span>
+          </div>
+          {answerImageCount > 0 && (
+            <div className="faq-answer-preview" aria-label="고객 화면 미리 보기">
+              <span>고객 화면 미리 보기 · 사진 {answerImageCount}장</span>
+              <RichAnswer text={form.answer} />
+            </div>
+          )}
           <label>
             유사 질문 · 키워드
             <input

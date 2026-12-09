@@ -25,6 +25,7 @@ import type React from "react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AdminLiveChatAssist } from "@/components/AdminLiveChatAssist";
 import { type CautionView, cautionText } from "@/lib/blackConsumer";
+import { imageFileName, imageFilesOf, prepareImage } from "@/lib/imagePrep";
 import { kstDateString, kstToday, shiftDay } from "@/lib/liveChatHours";
 import {
   appLabel,
@@ -37,7 +38,6 @@ import {
   isMessengerVia,
   KAKAO_VIA,
   LIVE_CHAT_IMAGE_KEEP_DAYS,
-  LIVE_CHAT_IMAGE_MAX_BYTES,
   messengerName,
   outcomeLabel,
   photoUrlOf,
@@ -327,57 +327,6 @@ function MessageText({ text, mine }: { text: string; mine: boolean }) {
 // 보낼 사진 고르기 — 고른 사진은 답변창 위에 미리 보기로 쌓이고 [보내기]를 누르면 한 장씩 간다.
 type PendingImage = { id: string; blob: Blob; name: string; previewUrl: string };
 const MAX_PENDING_IMAGES = 10;
-// 화면에서 줄여 보낸다 — 긴 변 1600px. 이미 작고 가벼운 JPG·PNG 는 그대로(화면 캡처 글씨가 뭉개지지 않게).
-const IMAGE_MAX_SIDE = 1600;
-const IMAGE_KEEP_BYTES = 1_500_000;
-
-function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number) {
-  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
-}
-
-// 고른 파일 → 보낼 사진(JPG·PNG·GIF). 안 되면 상담원이 읽을 문장을 던진다.
-async function prepareImage(file: File): Promise<Blob> {
-  if (file.type === "image/gif") {
-    if (file.size > LIVE_CHAT_IMAGE_MAX_BYTES) throw new Error(`GIF 가 너무 커요(${(LIVE_CHAT_IMAGE_MAX_BYTES / 1_000_000).toFixed(1)}MB까지).`);
-    return file;
-  }
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    throw new Error(`${file.name || "이 파일"}은(는) 열 수 없는 사진이에요. JPG·PNG 로 저장해 다시 올려 주세요.`);
-  }
-  try {
-    const { width, height } = bitmap;
-    const plain = file.type === "image/jpeg" || file.type === "image/png";
-    if (plain && file.size <= IMAGE_KEEP_BYTES && Math.max(width, height) <= IMAGE_MAX_SIDE) return file;
-    const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(width, height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("사진을 줄이지 못했어요. 다시 시도해 주세요.");
-    // PNG 화면 캡처는 PNG 로 두고, 너무 크면 JPG 로. JPG 로 바꿀 때 투명한 부분은 흰색으로.
-    if (file.type === "image/png") {
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const png = await canvasBlob(canvas, "image/png");
-      if (png && png.size <= IMAGE_KEEP_BYTES) return png;
-    }
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const jpeg = await canvasBlob(canvas, "image/jpeg", 0.86);
-    if (!jpeg) throw new Error("사진을 줄이지 못했어요. 다시 시도해 주세요.");
-    if (jpeg.size > LIVE_CHAT_IMAGE_MAX_BYTES) throw new Error("사진이 너무 커요. 더 작은 사진으로 보내 주세요.");
-    return jpeg;
-  } finally {
-    bitmap.close();
-  }
-}
-
-function imageFilesOf(list: FileList | File[] | null | undefined) {
-  return Array.from(list ?? []).filter((file) => file.type.startsWith("image/"));
-}
 
 function formatDateTime(iso: string) {
   if (!iso) return "";
@@ -874,11 +823,10 @@ export function AdminLiveChat({
     for (const file of files.slice(0, room)) {
       try {
         const blob = await prepareImage(file);
-        const ext = blob.type === "image/png" ? "png" : blob.type === "image/gif" ? "gif" : "jpg";
         added.push({
           id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
           blob,
-          name: `photo.${ext}`,
+          name: imageFileName(blob),
           previewUrl: URL.createObjectURL(blob),
         });
       } catch (error) {

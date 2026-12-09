@@ -494,7 +494,7 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
           <Bot size={18} />
           <strong>AI 답변</strong>
         </div>
-        <RichAnswer text={aiAnswer.answer} />
+        <RichAnswer text={aiAnswer.answer} streaming={aiLoading} />
         {aiAnswer.action === "delivery" && isOwnmall && (
           <button type="button" className="ai-delivery-button" onClick={openDeliveryLookup}>
             <Truck size={16} />
