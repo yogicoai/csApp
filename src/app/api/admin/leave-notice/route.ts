@@ -5,7 +5,6 @@ import { connectDB } from "@/lib/db";
 import {
   DEFAULT_LEAVE_NOTICE,
   isNoticeShowing,
-  LEAD_DAYS_MAX,
   type LeavePeriod,
   noticeHtml,
   NOTES_MAX,
@@ -23,7 +22,7 @@ export async function GET() {
   if (denied) return denied;
   try {
     const settings = await getNoticeSettings();
-    const [periods, qrSvg] = await Promise.all([openPeriods(settings), noticeQrSvg(settings.qrUrl)]);
+    const [periods, qrSvg] = await Promise.all([openPeriods(), noticeQrSvg(settings.qrUrl)]);
     const view = (period: LeavePeriod, showing: boolean) => ({
       ...period,
       showing,
@@ -34,15 +33,15 @@ export async function GET() {
       settings,
       defaults: DEFAULT_LEAVE_NOTICE,
       periods: periods.map((period) => view(period, isNoticeShowing(period))),
-      sample: periods.length ? null : view(samplePeriod(settings.leadDays, kstToday()), false),
+      sample: periods.length ? null : view(samplePeriod(kstToday()), false),
     });
   } catch {
     return NextResponse.json({ error: "휴무 팝업 정보를 불러오지 못했어요." }, { status: 503 });
   }
 }
 
+// leadDays(며칠 전부터 노출)는 더 이상 받지 않는다 — 팝업은 휴무 첫날부터만 뜬다. 예전 화면이 보내도 무시된다.
 const settingsSchema = z.object({
-  leadDays: z.number().int().min(0).max(LEAD_DAYS_MAX),
   title: z.string().trim().max(60),
   body: z.string().trim().max(600),
   resumePrefix: z.string().trim().max(30),

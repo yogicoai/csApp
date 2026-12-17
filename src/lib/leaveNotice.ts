@@ -1,13 +1,14 @@
-import { dayLabel, isLiveChatOpen, kstDayRange, type LeaveType, nextBusinessDay, shiftDay } from "@/lib/liveChatHours";
+import { dayLabel, isLiveChatOpen, kstDayRange, type LeaveType, nextBusinessDay } from "@/lib/liveChatHours";
 
 // 홈페이지 휴무 팝업 — 연차 관리에 지정한 휴무를 '휴무 기간'으로 묶어 팝업 문구(휴무일·상담 재개 일정)를 만든다.
 // cafe24 에 한 번 심어 둔 스크립트(public/leave-notice.js)가 /api/notice/leave 를 불러 노출 기간에만 띄우고,
 // 같은 내용을 이미지(PNG)로도 내려받아 톡톡·카카오 공지에 쓴다. DB 의존성 없이 두어 서버·화면이 같이 쓴다.
+// 노출 기간: 휴무 첫날부터 상담이 다시 열릴 때까지(그중 운영시간에만). 휴무 전에는 미리 띄우지 않는다
+//  — 예전에는 '며칠 전부터'(기본 3일) 띄웠는데, 다음 날 연차를 지정하자마자 홈페이지에 떠서 2026-12-17 뺐다.
 
 export type NoticeNote = { text: string; highlight: boolean };
 
 export type LeaveNoticeSettings = {
-  leadDays: number; // 휴무 며칠 전부터 띄울지
   title: string;
   body: string; // 줄바꿈 그대로, {휴무일} 자리에 휴무 날짜가 굵게 들어간다
   resumePrefix: string;
@@ -16,12 +17,10 @@ export type LeaveNoticeSettings = {
 };
 
 export const DATE_TOKEN = "{휴무일}";
-export const LEAD_DAYS_MAX = 14;
 export const NOTES_MAX = 4;
 
 // 기본 문구 — 예전에 쓰던 '고객센터 임시 휴무 안내' 이미지 그대로(사유만 연차에 맞게 '내부 사정'으로).
 export const DEFAULT_LEAVE_NOTICE: LeaveNoticeSettings = {
-  leadDays: 3,
   title: "[고객센터 임시 휴무 안내]",
   body: `오늘도 저희 Yogibo를 찾아주셔서 감사합니다.\n고객센터 내부 사정으로 인하여 ${DATE_TOKEN} 고객센터 운영이 임시중단 됩니다.\n부디 너른 양해 부탁드립니다.`,
   resumePrefix: "상담 재개 일정",
@@ -51,7 +50,7 @@ export type LeavePeriod = {
   resumeDay: string;
   resumeTime: "10:00" | "14:00";
   resumeLabel: string; // "11월 2일(월) AM 10:00"
-  showFrom: string; // 이날부터 노출(운영시간에만)
+  showFrom: string; // 이날부터 노출(= 휴무 첫날, 운영시간에만)
 };
 
 function partLabel(day: LeaveDay) {
@@ -63,7 +62,7 @@ function partLabel(day: LeaveDay) {
 
 // 휴무를 기간으로 묶는다 — 앞날이 끝까지 닫혀 있고(연차·오후반차) 바로 다음 평일이 아침부터 닫혀 있으면(연차·오전반차) 한 기간.
 // 상담 재개는 기간이 오전반차로 끝나면 그날 오후 2시, 아니면 다음 영업일(주말·연차 건너뜀) 10시(그날이 오전반차면 오후 2시).
-export function leavePeriods(days: LeaveDay[], leadDays: number): LeavePeriod[] {
+export function leavePeriods(days: LeaveDay[]): LeavePeriod[] {
   const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date));
   const typeOf = new Map(sorted.map((day) => [day.date, day.type]));
   const groups: LeaveDay[][] = [];
@@ -98,7 +97,7 @@ export function leavePeriods(days: LeaveDay[], leadDays: number): LeavePeriod[] 
       resumeDay,
       resumeTime,
       resumeLabel: `${dayLabel(resumeDay)} ${resumeTime === "14:00" ? "PM 02:00" : "AM 10:00"}`,
-      showFrom: shiftDay(first.date, -leadDays),
+      showFrom: first.date,
     };
   });
 }
@@ -107,7 +106,7 @@ export function resumeAt(period: LeavePeriod) {
   return new Date(Date.parse(`${period.resumeDay}T${period.resumeTime}:00+09:00`));
 }
 
-// 지금 홈페이지에 띄울 때인가 — 노출 시작일부터 상담이 다시 열릴 때까지, 그중 고객센터 운영시간(평일 10:00 ~ 17:30)에만
+// 지금 홈페이지에 띄울 때인가 — 휴무 첫날부터 상담이 다시 열릴 때까지, 그중 고객센터 운영시간(평일 10:00 ~ 17:30)에만
 export function isNoticeShowing(period: LeavePeriod, now = new Date()) {
   return period.popup && isLiveChatOpen(now) && now >= kstDayRange(period.showFrom).start && now < resumeAt(period);
 }
@@ -115,8 +114,8 @@ export function isNoticeShowing(period: LeavePeriod, now = new Date()) {
 export const SAMPLE_PERIOD_ID = "sample";
 
 // 예정된 휴무가 없을 때 화면에 보여 줄 예시 — 다음 영업일 하루 연차(홈페이지에는 뜨지 않는다)
-export function samplePeriod(leadDays: number, today: string): LeavePeriod {
-  const [period] = leavePeriods([{ date: nextBusinessDay(today, () => false), type: "full" }], leadDays);
+export function samplePeriod(today: string): LeavePeriod {
+  const [period] = leavePeriods([{ date: nextBusinessDay(today, () => false), type: "full" }]);
   return { ...period, id: SAMPLE_PERIOD_ID };
 }
 

@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from "react";
 import { CLOSURE_CHANGED_EVENT } from "@/components/LiveChat";
 import {
   DATE_TOKEN,
-  LEAD_DAYS_MAX,
   type LeaveNoticeSettings,
   type LeavePeriod,
   NOTES_MAX,
@@ -285,9 +284,9 @@ export function LeaveNoticePanel() {
           <strong>홈페이지 휴무 팝업</strong>
           {open ? (
             <p>
-              지정한 휴무를 기간으로 묶어 cafe24 홈페이지에 팝업으로 띄워요 — 휴무{" "}
-              {data ? `${data.settings.leadDays}일` : "며칠"} 전부터 상담이 다시 열릴 때까지만 보여요. 같은 내용을 이미지로
-              내려받아 톡톡·카카오 공지에도 쓸 수 있어요.
+              지정한 휴무를 기간으로 묶어 cafe24 홈페이지에 팝업으로 띄워요 — 휴무 첫날부터 상담이 다시 열릴 때까지, 운영시간(
+              {LIVE_CHAT_HOURS_LABEL})에만 보여요(휴무 전에는 미리 띄우지 않아요). 같은 내용을 이미지로 내려받아 톡톡·카카오
+              공지에도 쓸 수 있어요.
             </p>
           ) : (
             data && (
@@ -313,20 +312,6 @@ export function LeaveNoticePanel() {
 
       {open && editing && form && (
         <div className="ln-form">
-          <label>
-            <span>노출 시작</span>
-            <span className="ln-inline">
-              휴무
-              <input
-                type="number"
-                min={0}
-                max={LEAD_DAYS_MAX}
-                value={form.leadDays}
-                onChange={(event) => setForm({ ...form, leadDays: Math.max(0, Math.min(LEAD_DAYS_MAX, Number(event.target.value) || 0)) })}
-              />
-              일 전부터
-            </span>
-          </label>
           <label>
             <span>제목</span>
             <input value={form.title} maxLength={60} onChange={(event) => setForm({ ...form, title: event.target.value })} />

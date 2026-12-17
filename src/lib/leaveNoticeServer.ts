@@ -3,7 +3,6 @@ import { connectDB } from "@/lib/db";
 import {
   DEFAULT_LEAVE_NOTICE,
   isNoticeShowing,
-  LEAD_DAYS_MAX,
   type LeaveDay,
   type LeaveNoticeSettings,
   type LeavePeriod,
@@ -23,11 +22,10 @@ import { LiveChatClosure } from "@/models/LiveChatClosure";
 type SettingDoc = Partial<LeaveNoticeSettings> | null;
 
 // 저장된 문구에 빈 값이 있으면 기본 문구로 채운다(QR 주소는 비우면 QR 없이).
+// 예전에 저장한 leadDays(며칠 전부터 노출)는 더 이상 쓰지 않는다 — 팝업은 휴무 첫날부터만 뜬다(lib/leaveNotice).
 export function mergeNoticeSettings(doc: SettingDoc): LeaveNoticeSettings {
   const fallback = DEFAULT_LEAVE_NOTICE;
   return {
-    leadDays:
-      typeof doc?.leadDays === "number" ? Math.min(LEAD_DAYS_MAX, Math.max(0, Math.round(doc.leadDays))) : fallback.leadDays,
     title: doc?.title?.trim() || fallback.title,
     body: doc?.body?.trim() || fallback.body,
     resumePrefix: doc?.resumePrefix?.trim() || fallback.resumePrefix,
@@ -44,7 +42,7 @@ export async function getNoticeSettings() {
 }
 
 // 아직 끝나지 않은(상담이 다시 열리기 전) 휴무 기간 — 진행 중인 기간이 며칠 전부터 이어졌을 수 있어 조금 앞부터 읽는다.
-export async function openPeriods(settings: LeaveNoticeSettings, now = new Date()) {
+export async function openPeriods(now = new Date()) {
   await connectDB();
   const today = kstToday();
   const docs = await LiveChatClosure.find({ date: { $gte: shiftDay(today, -31), $lte: shiftDay(today, 120) } })
@@ -55,13 +53,13 @@ export async function openPeriods(settings: LeaveNoticeSettings, now = new Date(
     type: doc.type === "am" || doc.type === "pm" ? doc.type : "full",
     popup: doc.popup !== false,
   }));
-  return leavePeriods(days, settings.leadDays).filter((period) => resumeAt(period) > now);
+  return leavePeriods(days).filter((period) => resumeAt(period) > now);
 }
 
 // 화면·이미지가 고른 휴무 기간 — SAMPLE_PERIOD_ID 는 예정된 휴무가 없을 때의 예시
-export async function findNoticePeriod(settings: LeaveNoticeSettings, id: string) {
-  if (id === SAMPLE_PERIOD_ID) return samplePeriod(settings.leadDays, kstToday());
-  return (await openPeriods(settings)).find((period) => period.id === id) ?? null;
+export async function findNoticePeriod(id: string) {
+  if (id === SAMPLE_PERIOD_ID) return samplePeriod(kstToday());
+  return (await openPeriods()).find((period) => period.id === id) ?? null;
 }
 
 export async function noticeQrSvg(url: string) {
@@ -75,7 +73,7 @@ export async function buildNoticeHtml(period: LeavePeriod, settings: LeaveNotice
 // 지금 홈페이지에 띄울 팝업 — 노출 중인 기간 가운데 가장 이른 것 하나
 export async function currentLeaveNotice(now = new Date()) {
   const settings = await getNoticeSettings();
-  const period = (await openPeriods(settings, now)).find((item) => isNoticeShowing(item, now));
+  const period = (await openPeriods(now)).find((item) => isNoticeShowing(item, now));
   if (!period) return null;
   return { period, html: await buildNoticeHtml(period, settings) };
 }

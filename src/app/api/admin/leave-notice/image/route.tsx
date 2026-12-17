@@ -48,7 +48,7 @@ export async function GET(request: Request) {
   if (denied) return denied;
   const id = new URL(request.url).searchParams.get("id") ?? "";
   const settings = await getNoticeSettings();
-  const period = await findNoticePeriod(settings, id);
+  const period = await findNoticePeriod(id);
   if (!period) return Response.json({ error: "휴무 기간을 찾을 수 없어요." }, { status: 404 });
 
   const lines = bodyLines(settings, period);
