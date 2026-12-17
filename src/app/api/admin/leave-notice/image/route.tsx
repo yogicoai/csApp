@@ -1,9 +1,11 @@
 import { ImageResponse } from "next/og";
 import { requireAdmin } from "@/lib/adminAuth";
+import { findFaqImage } from "@/lib/faqImages";
 import { bodyLines, HEADSET_SVG, NOTICE_COLORS, YOGIBO_LOGO_URL } from "@/lib/leaveNotice";
 import { findNoticePeriod, getNoticeSettings, noticeQrSvg } from "@/lib/leaveNoticeServer";
 
 // 휴무 팝업 이미지(PNG) — 톡톡·카카오 공지에 올릴 그림. ?id=<휴무 기간 id | sample(예시)>
+// 그 휴무를 '이미지 직접 등록'으로 바꿨으면 올린 그림(JPG·PNG·GIF)을 그대로 준다.
 // 글꼴은 홈페이지와 같은 Pretendard(OFL) — ImageResponse 는 woff2 를 못 읽어 woff 를 받고, 서버가 켜져 있는 동안 재사용한다.
 const WIDTH = 720;
 const PRETENDARD_WOFF = "https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/woff";
@@ -50,6 +52,16 @@ export async function GET(request: Request) {
   const settings = await getNoticeSettings();
   const period = await findNoticePeriod(id);
   if (!period) return Response.json({ error: "휴무 기간을 찾을 수 없어요." }, { status: 404 });
+
+  // 이미지 팝업이면 올린 그림을 그대로 준다(지워졌으면 아래 기본 안내 그림으로).
+  if (period.image) {
+    const uploaded = await findFaqImage(period.image);
+    if (uploaded) {
+      return new Response(uploaded.bytes, {
+        headers: { "Content-Type": uploaded.contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+      });
+    }
+  }
 
   const lines = bodyLines(settings, period);
   const notes = settings.notes.map((note) => ({ ...note, text: note.text.trim() })).filter((note) => note.text);

@@ -7,13 +7,14 @@ import {
   type LeaveNoticeSettings,
   type LeavePeriod,
   leavePeriods,
-  noticeHtml,
   NOTES_MAX,
+  popupHtml,
   resumeAt,
   SAMPLE_PERIOD_ID,
   samplePeriod,
 } from "@/lib/leaveNotice";
 import { kstToday, shiftDay } from "@/lib/liveChatHours";
+import { FaqImage } from "@/models/FaqImage";
 import { LeaveNoticeSetting } from "@/models/LeaveNoticeSetting";
 import { LiveChatClosure } from "@/models/LiveChatClosure";
 
@@ -46,14 +47,25 @@ export async function openPeriods(now = new Date()) {
   await connectDB();
   const today = kstToday();
   const docs = await LiveChatClosure.find({ date: { $gte: shiftDay(today, -31), $lte: shiftDay(today, 120) } })
-    .select({ date: 1, type: 1, popup: 1 })
-    .lean<Array<{ date: string; type?: string; popup?: boolean }>>();
+    .select({ date: 1, type: 1, popup: 1, noticeImage: 1 })
+    .lean<Array<{ date: string; type?: string; popup?: boolean; noticeImage?: string }>>();
   const days: LeaveDay[] = docs.map((doc) => ({
     date: doc.date,
     type: doc.type === "am" || doc.type === "pm" ? doc.type : "full",
     popup: doc.popup !== false,
+    image: typeof doc.noticeImage === "string" ? doc.noticeImage : "",
   }));
   return leavePeriods(days).filter((period) => resumeAt(period) > now);
+}
+
+// 올린 팝업 이미지 가운데 이미 지워진 것(토큰) — 그런 휴무는 깨진 그림 대신 기본 안내로 띄운다.
+export async function missingNoticeImages(periods: LeavePeriod[]) {
+  const tokens = [...new Set(periods.map((period) => period.image).filter(Boolean))];
+  if (!tokens.length) return new Set<string>();
+  await connectDB();
+  const found = await FaqImage.find({ token: { $in: tokens } }, { token: 1 }).lean<Array<{ token: string }>>();
+  const have = new Set(found.map((doc) => doc.token));
+  return new Set(tokens.filter((token) => !have.has(token)));
 }
 
 // 화면·이미지가 고른 휴무 기간 — SAMPLE_PERIOD_ID 는 예정된 휴무가 없을 때의 예시
@@ -66,14 +78,16 @@ export async function noticeQrSvg(url: string) {
   return url ? QRCode.toString(url, { type: "svg", margin: 0, errorCorrectionLevel: "M" }) : "";
 }
 
-export async function buildNoticeHtml(period: LeavePeriod, settings: LeaveNoticeSettings) {
-  return noticeHtml(period, settings, await noticeQrSvg(settings.qrUrl));
+// origin: 이미지 팝업의 그림 주소에 붙일 이 서버 주소(홈페이지는 다른 도메인이라 절대 주소)
+export async function buildNoticeHtml(period: LeavePeriod, settings: LeaveNoticeSettings, origin: string) {
+  return popupHtml(period, settings, period.image ? "" : await noticeQrSvg(settings.qrUrl), origin);
 }
 
 // 지금 홈페이지에 띄울 팝업 — 노출 중인 기간 가운데 가장 이른 것 하나
-export async function currentLeaveNotice(now = new Date()) {
+export async function currentLeaveNotice(origin: string, now = new Date()) {
   const settings = await getNoticeSettings();
-  const period = (await openPeriods(now)).find((item) => isNoticeShowing(item, now));
-  if (!period) return null;
-  return { period, html: await buildNoticeHtml(period, settings) };
+  const found = (await openPeriods(now)).find((item) => isNoticeShowing(item, now));
+  if (!found) return null;
+  const period = (await missingNoticeImages([found])).has(found.image) ? { ...found, image: "" } : found;
+  return { period, html: await buildNoticeHtml(period, settings, origin) };
 }

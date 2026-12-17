@@ -4,6 +4,8 @@ import { requireAdmin } from "@/lib/adminAuth";
 import { connectDB } from "@/lib/db";
 import { NOT_DELETED } from "@/lib/liveChat";
 import { isDayString, isWeekend, kstDayRange, kstToday, shiftDay } from "@/lib/liveChatHours";
+import { IMAGE_TOKEN_PATTERN } from "@/lib/liveChatImages";
+import { FaqImage } from "@/models/FaqImage";
 import { LiveChat } from "@/models/LiveChat";
 import { LiveChatClosure } from "@/models/LiveChatClosure";
 
@@ -100,9 +102,16 @@ export async function POST(request: Request) {
   return NextResponse.json({ closure: closures[0], closures, count: closures.length }, { status: 201 });
 }
 
-const popupSchema = z.object({ dates: z.array(z.string()).min(1).max(MAX_RANGE_DAYS), popup: z.boolean() });
+const popupSchema = z
+  .object({
+    dates: z.array(z.string()).min(1).max(MAX_RANGE_DAYS),
+    popup: z.boolean().optional(),
+    // 팝업 방식 — "" 는 기본 안내, 토큰은 직접 올린 이미지(/api/admin/faq-images 로 먼저 올린 것)
+    noticeImage: z.union([z.literal(""), z.string().regex(IMAGE_TOKEN_PATTERN)]).optional(),
+  })
+  .refine((value) => value.popup !== undefined || value.noticeImage !== undefined);
 
-// 홈페이지 휴무 팝업 켜기·끄기 — 연차 관리의 휴무 기간 카드에서 그 기간 날짜를 한 번에 바꾼다.
+// 홈페이지 휴무 팝업 켜기·끄기, 팝업 방식(기본 안내 · 직접 올린 이미지) — 연차 관리의 휴무 기간에서 그 기간 날짜를 한 번에 바꾼다.
 export async function PATCH(request: Request) {
   const denied = await requireAdmin();
   if (denied) return denied;
@@ -111,7 +120,12 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "날짜를 확인해 주세요." }, { status: 400 });
   }
   await connectDB();
-  const result = await LiveChatClosure.updateMany({ date: { $in: parsed.data.dates } }, { $set: { popup: parsed.data.popup } });
+  const { dates, popup, noticeImage } = parsed.data;
+  if (noticeImage && !(await FaqImage.exists({ token: noticeImage }))) {
+    return NextResponse.json({ error: "올린 이미지를 찾을 수 없어요. 이미지를 다시 올려 주세요." }, { status: 400 });
+  }
+  const set = { ...(popup !== undefined ? { popup } : {}), ...(noticeImage !== undefined ? { noticeImage } : {}) };
+  const result = await LiveChatClosure.updateMany({ date: { $in: dates } }, { $set: set });
   return NextResponse.json({ ok: true, count: result.matchedCount });
 }
 

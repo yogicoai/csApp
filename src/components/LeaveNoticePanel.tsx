@@ -1,7 +1,7 @@
 "use client";
 
-import { ChevronDown, Copy, Download, Loader2, Megaphone, RotateCcw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ChevronDown, Copy, Download, ImagePlus, Loader2, Megaphone, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CLOSURE_CHANGED_EVENT } from "@/components/LiveChat";
 import {
   DATE_TOKEN,
@@ -12,12 +12,19 @@ import {
   PRETENDARD_CSS_URL,
 } from "@/lib/leaveNotice";
 import { dayLabel, kstToday, LIVE_CHAT_HOURS_LABEL } from "@/lib/liveChatHours";
+import { LIVE_CHAT_IMAGE_MAX_BYTES } from "@/lib/liveChatOptions";
 
 // 연차 관리 '홈페이지 휴무 팝업' — 지정한 휴무를 기간으로 묶어 cafe24 팝업으로 자동 노출하고(설치 코드 한 번),
 // 같은 내용을 이미지(톡톡·카카오 공지용)·HTML 로도 내려받는다. 문구는 고칠 수 있고 비우면 기본 문구로 돌아간다.
 // 미리보기는 홈페이지(PC·휴대폰)에 뜨는 모습과 공지 이미지를 보여 주고, 예정된 휴무가 없으면 예시 날짜로 보여 준다.
+// 팝업 방식은 휴무마다 고른다 — 기본 안내(문구로 자동) 또는 이미지 직접 등록(CS 가 만든 그림 한 장, 앱 DB 에 보관).
 
-type PeriodView = LeavePeriod & { showing: boolean; until: string; html: string };
+type PeriodView = LeavePeriod & { showing: boolean; until: string; html: string; imageUrl: string; imageMissing: boolean };
+
+const NOTICE_IMAGE_ACCEPT = "image/jpeg,image/png,image/gif";
+const NOTICE_IMAGE_MB = (LIVE_CHAT_IMAGE_MAX_BYTES / 1_000_000).toFixed(1);
+const IMAGE_EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" };
+
 type NoticeData = {
   settings: LeaveNoticeSettings;
   defaults: LeaveNoticeSettings;
@@ -46,7 +53,11 @@ const PREVIEW_MODES: Array<{ id: PreviewMode; label: string; caption: string }> 
       "고객이 홈페이지에 들어오면 화면 가운데에 이렇게 떠요. ‘닫기’나 바깥 어두운 곳을 누르면 닫히고, ‘오늘 하루 보지 않기’를 누르면 그 브라우저에서는 그날 다시 뜨지 않아요.",
   },
   { id: "mobile", label: "홈페이지 · 휴대폰", caption: "휴대폰에서는 화면 폭에 맞춰 뜨고, 내용이 길면 팝업 안에서 스크롤돼요." },
-  { id: "image", label: "공지 이미지", caption: "‘이미지 내려받기’로 받는 그림이에요. 톡톡·카카오 공지에 올리면 돼요." },
+  {
+    id: "image",
+    label: "공지 이미지",
+    caption: "‘이미지 내려받기’로 받는 그림이에요(이미지 직접 등록이면 올린 그림 그대로). 톡톡·카카오 공지에 올리면 돼요.",
+  },
 ];
 
 // 홈페이지에 뜨는 모습 — 예시 쇼핑몰 화면 위에서 cafe24 에 심는 스크립트(public/leave-notice.js)를 그대로 돌린다.
@@ -146,6 +157,9 @@ export function LeaveNoticePanel() {
   // 미리보기에서 닫은 팝업 다시 띄우기 · 문구를 고치면 공지 이미지도 새로 받기
   const [replay, setReplay] = useState(0);
   const [version, setVersion] = useState(0);
+  // '이미지 직접 등록'을 골랐지만 아직 이미지를 올리지 않은 휴무(id) — 올리기 전까지 홈페이지에는 기본 안내가 뜬다.
+  const [pickImageFor, setPickImageFor] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     const response = await fetch("/api/admin/leave-notice", { cache: "no-store" });
@@ -177,21 +191,91 @@ export function LeaveNoticePanel() {
   const selected = data?.periods.find((period) => period.id === selectedId) ?? null;
   const shown = selected ?? data?.sample ?? null;
   const isSample = !selected && Boolean(shown);
+  // 팝업 방식 — 올린 이미지가 있으면(지워졌어도) 이미지 직접 등록, 막 고르고 아직 안 올렸어도 이미지 직접 등록
+  const imageKind = Boolean(selected && (selected.image || pickImageFor === selected.id));
+
+  // 휴무 기간 날짜 전체에 팝업 설정을 넣는다(켜기·끄기, 팝업 방식).
+  async function patchPeriod(period: PeriodView, change: { popup?: boolean; noticeImage?: string }) {
+    const response = await fetch("/api/admin/live-chat-closures", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dates: period.days.map((day) => day.date), ...change }),
+    });
+    if (response.ok) return "";
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    return body.error ?? "팝업 설정을 바꾸지 못했어요.";
+  }
+
+  async function chooseBasic(period: PeriodView) {
+    if (busy) return;
+    setPickImageFor("");
+    if (!period.image) return;
+    setBusy(true);
+    setMessage("");
+    setError("");
+    try {
+      const failed = await patchPeriod(period, { noticeImage: "" });
+      if (failed) {
+        setError(failed);
+        return;
+      }
+      await load();
+      setMessage(`${period.dateLabel} 휴무 팝업을 기본 안내로 바꿨어요. 홈페이지 팝업에는 1분쯤 뒤에 반영돼요.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function chooseImage(period: PeriodView) {
+    if (busy || period.image) return;
+    setMessage("");
+    setPickImageFor(period.id);
+  }
+
+  async function uploadNoticeImage(period: PeriodView, file: File) {
+    if (busy) return;
+    setMessage("");
+    if (file.size > LIVE_CHAT_IMAGE_MAX_BYTES) {
+      setError(`이미지가 너무 커요(${NOTICE_IMAGE_MB}MB까지). 크기를 줄여 다시 올려 주세요.`);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const upload = new FormData();
+      upload.append("file", file);
+      const response = await fetch("/api/admin/faq-images", { method: "POST", body: upload });
+      const body = (await response.json().catch(() => ({}))) as { token?: string; error?: string };
+      if (!response.ok || !body.token) {
+        setError(body.error ?? "이미지를 올리지 못했어요. 잠시 후 다시 올려 주세요.");
+        return;
+      }
+      const failed = await patchPeriod(period, { noticeImage: body.token });
+      if (failed) {
+        setError(failed);
+        return;
+      }
+      setPickImageFor("");
+      await load();
+      setMessage(
+        `${period.dateLabel} 휴무 팝업을 올린 이미지로 바꿨어요. 홈페이지 팝업에는 1분쯤 뒤에 반영돼요.${period.popup ? "" : " 지금은 팝업이 꺼져 있어 홈페이지에는 뜨지 않아요."}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function togglePopup(period: PeriodView) {
     if (busy) return;
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch("/api/admin/live-chat-closures", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dates: period.days.map((day) => day.date), popup: !period.popup }),
-      });
-      if (!response.ok) {
-        setError("팝업 설정을 바꾸지 못했어요.");
+      const failed = await patchPeriod(period, { popup: !period.popup });
+      if (failed) {
+        setError(failed);
         return;
       }
+      setError("");
       await load();
       setMessage(`${period.dateLabel} 휴무 팝업을 ${period.popup ? "껐어요" : "켰어요"}.`);
     } finally {
@@ -211,10 +295,12 @@ export function LeaveNoticePanel() {
         setError(body.error ?? "이미지를 만들지 못했어요.");
         return;
       }
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `고객센터-휴무-안내-${period.start}.png`;
+      // 직접 올린 이미지는 올린 형식(JPG·PNG·GIF) 그대로 받는다
+      link.download = `고객센터-휴무-안내-${period.start}.${IMAGE_EXTENSIONS[blob.type] ?? "png"}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
       setMessage("이미지를 내려받았어요. 톡톡·카카오 공지에 올리면 돼요.");
@@ -285,8 +371,9 @@ export function LeaveNoticePanel() {
           {open ? (
             <p>
               지정한 휴무를 기간으로 묶어 cafe24 홈페이지에 팝업으로 띄워요 — 휴무 첫날부터 상담이 다시 열릴 때까지, 운영시간(
-              {LIVE_CHAT_HOURS_LABEL})에만 보여요(휴무 전에는 미리 띄우지 않아요). 같은 내용을 이미지로 내려받아 톡톡·카카오
-              공지에도 쓸 수 있어요.
+              {LIVE_CHAT_HOURS_LABEL})에만 보여요(휴무 전에는 미리 띄우지 않아요). 휴무마다 팝업 방식을 고를 수 있어요 — 기본
+              안내(아래 문구로 자동) 또는 이미지 직접 등록(만든 그림 한 장). 같은 내용을 이미지로 내려받아 톡톡·카카오 공지에도
+              쓸 수 있어요.
             </p>
           ) : (
             data && (
@@ -312,6 +399,9 @@ export function LeaveNoticePanel() {
 
       {open && editing && form && (
         <div className="ln-form">
+          {data?.periods.some((period) => period.image) && (
+            <p className="ln-form-note">이 문구는 &lsquo;기본 안내&rsquo; 방식 휴무에만 쓰여요. 이미지를 직접 올린 휴무는 올린 그림이 그대로 떠요.</p>
+          )}
           <label>
             <span>제목</span>
             <input value={form.title} maxLength={60} onChange={(event) => setForm({ ...form, title: event.target.value })} />
@@ -395,7 +485,14 @@ export function LeaveNoticePanel() {
                     <button type="button" className="ln-period" onClick={() => setSelectedId(period.id)}>
                       <strong>{period.dateLabel}</strong>
                       <span>상담 재개 {period.resumeLabel}</span>
-                      <em className={`ln-state ${state.className}`}>{state.label}</em>
+                      <span className="ln-period-tags">
+                        <em className={`ln-state ${state.className}`}>{state.label}</em>
+                        {period.image && (
+                          <em className={period.imageMissing ? "ln-tag is-warn" : "ln-tag"}>
+                            {period.imageMissing ? "이미지 지워짐" : "직접 올린 이미지"}
+                          </em>
+                        )}
+                      </span>
                     </button>
                     <label className="ln-switch" title="이 휴무의 홈페이지 팝업 켜기·끄기">
                       <input type="checkbox" checked={period.popup} disabled={busy} onChange={() => void togglePopup(period)} />
@@ -410,6 +507,83 @@ export function LeaveNoticePanel() {
           {shown && (
             <div className="ln-preview-wrap">
               <p className={isSample ? "ln-when is-sample" : "ln-when"}>{exposureNote(shown, isSample)}</p>
+              {selected && (
+                <div className="ln-kind-box">
+                  <div className="ln-kind-row">
+                    <span id="ln-kind-label">팝업 방식</span>
+                    <div className="ln-kind" role="radiogroup" aria-labelledby="ln-kind-label">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={!imageKind}
+                        disabled={busy}
+                        onClick={() => void chooseBasic(selected)}
+                      >
+                        기본 안내
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={imageKind}
+                        disabled={busy}
+                        onClick={() => chooseImage(selected)}
+                      >
+                        이미지 직접 등록
+                      </button>
+                    </div>
+                  </div>
+                  {imageKind ? (
+                    <div className="ln-image-pick">
+                      {selected.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- 앱 DB 에 보관한 사진(크기 제각각)
+                        <img src={selected.imageUrl} alt="올린 휴무 팝업 이미지" />
+                      ) : (
+                        <div className="ln-image-empty">
+                          <ImagePlus size={20} />
+                        </div>
+                      )}
+                      <div className="ln-image-side">
+                        {selected.imageMissing ? (
+                          <p className="ln-image-warn">
+                            올린 이미지를 찾을 수 없어 지금은 기본 안내가 떠요. 이미지를 다시 올려 주세요.
+                          </p>
+                        ) : (
+                          !selected.imageUrl && <p>이미지를 올리기 전까지는 홈페이지에 기본 안내가 떠요.</p>
+                        )}
+                        <button
+                          type="button"
+                          className="sc-primary"
+                          disabled={busy}
+                          onClick={() => fileRef.current?.click()}
+                        >
+                          {busy ? <Loader2 size={14} className="spin-icon" /> : <ImagePlus size={14} />}
+                          {selected.imageUrl ? "다른 이미지로 바꾸기" : "이미지 올리기"}
+                        </button>
+                        <em>
+                          JPG·PNG·GIF, {NOTICE_IMAGE_MB}MB까지. 팝업 폭(최대 560px)에 맞춰 줄어들어요 — 가로 1120px 정도로 만들면
+                          휴대폰에서도 선명해요.
+                        </em>
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          accept={NOTICE_IMAGE_ACCEPT}
+                          hidden
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (file) void uploadNoticeImage(selected, file);
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="ln-kind-note">
+                      &lsquo;문구 수정&rsquo;의 제목·본문·안내로 팝업을 자동으로 만들어요. 직접 만든 그림을 띄우려면 &lsquo;이미지 직접
+                      등록&rsquo;을 고르세요.
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="ln-modes">
                 <div className="ln-mode-tabs" role="tablist" aria-label="미리보기">
                   {PREVIEW_MODES.map((item) => (

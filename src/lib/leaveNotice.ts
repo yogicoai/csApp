@@ -1,8 +1,10 @@
+import { FAQ_IMAGE_PATH } from "@/lib/answerImages";
 import { dayLabel, isLiveChatOpen, kstDayRange, type LeaveType, nextBusinessDay } from "@/lib/liveChatHours";
 
 // 홈페이지 휴무 팝업 — 연차 관리에 지정한 휴무를 '휴무 기간'으로 묶어 팝업 문구(휴무일·상담 재개 일정)를 만든다.
 // cafe24 에 한 번 심어 둔 스크립트(public/leave-notice.js)가 /api/notice/leave 를 불러 노출 기간에만 띄우고,
 // 같은 내용을 이미지(PNG)로도 내려받아 톡톡·카카오 공지에 쓴다. DB 의존성 없이 두어 서버·화면이 같이 쓴다.
+// 팝업 방식은 휴무 기간마다 고른다 — 기본 안내(위 문구로 자동) 또는 CS 가 직접 올린 이미지 한 장(2026-12-17 추가).
 // 노출 기간: 휴무 첫날부터 상담이 다시 열릴 때까지(그중 운영시간에만). 휴무 전에는 미리 띄우지 않는다
 //  — 예전에는 '며칠 전부터'(기본 3일) 띄웠는데, 다음 날 연차를 지정하자마자 홈페이지에 떠서 2026-12-17 뺐다.
 
@@ -38,7 +40,7 @@ export const DEFAULT_LEAVE_NOTICE: LeaveNoticeSettings = {
   qrUrl: "https://buly.kr/E7B8rPM",
 };
 
-export type LeaveDay = { date: string; type: LeaveType; popup?: boolean };
+export type LeaveDay = { date: string; type: LeaveType; popup?: boolean; image?: string };
 
 export type LeavePeriod = {
   id: string; // "시작일_끝일" — '오늘 하루 보지 않기'와 화면 선택에 쓴다
@@ -46,6 +48,7 @@ export type LeavePeriod = {
   end: string;
   days: LeaveDay[];
   popup: boolean;
+  image: string; // 직접 올린 팝업 이미지(FaqImage 토큰) — 비어 있으면 기본 안내
   dateLabel: string; // "10월 30일(금)" · "10월 30일(금) 오후 ~ 11월 2일(월)"
   resumeDay: string;
   resumeTime: "10:00" | "14:00";
@@ -93,6 +96,7 @@ export function leavePeriods(days: LeaveDay[]): LeavePeriod[] {
       end: last.date,
       days: group,
       popup: group.some((day) => day.popup !== false),
+      image: group.find((day) => day.image)?.image ?? "",
       dateLabel: group.length === 1 ? partLabel(first) : `${partLabel(first)} ~ ${partLabel(last)}`,
       resumeDay,
       resumeTime,
@@ -175,4 +179,19 @@ export function noticeHtml(period: LeavePeriod, settings: LeaveNoticeSettings, q
     `<img src="${YOGIBO_LOGO_URL}" alt="Yogibo" style="height:clamp(24px,6.5vw,30px);width:auto">`,
     `</div></div>`,
   ].join("");
+}
+
+// 이미지 팝업 — CS 가 올린 그림 한 장을 팝업 폭(최대 560px)에 맞춰 그대로 보여 준다(세로는 비율대로, 길면 팝업 안에서 스크롤).
+// 홈페이지(다른 도메인)에서 열리므로 이미지 주소는 이 서버의 절대 주소로 넣는다.
+export function imageNoticeHtml(imageUrl: string) {
+  return `<img src="${escapeHtml(imageUrl)}" alt="고객센터 휴무 안내" style="display:block;width:100%;height:auto;margin:0 auto">`;
+}
+
+export function noticeImageUrl(origin: string, token: string) {
+  return `${origin}${FAQ_IMAGE_PATH}${token}`;
+}
+
+// 팝업 내용 — 이미지를 올린 휴무면 그 이미지, 아니면 기본 안내(문구 설정). qrSvg 는 기본 안내일 때만 쓴다.
+export function popupHtml(period: LeavePeriod, settings: LeaveNoticeSettings, qrSvg: string, origin: string) {
+  return period.image ? imageNoticeHtml(noticeImageUrl(origin, period.image)) : noticeHtml(period, settings, qrSvg);
 }
