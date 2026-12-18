@@ -22,11 +22,31 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "rea
 import { AdminPasswordButton } from "@/components/AdminPasswordButton";
 import { BOARDS_CHANGED_EVENT } from "@/lib/boards";
 import { type LiveChatClosureInfo, useLiveChatClosure, useLiveChatHoursOpen } from "@/components/LiveChat";
+import { KAKAO_USAGE_CHANGED_EVENT, LEVEL_RANK, type UsageLevel } from "@/lib/kakaoRoute";
 import { LIVE_CHAT_HOURS_LABEL } from "@/lib/liveChatHours";
 import { KAKAO_VIA, TALK_VIA } from "@/lib/liveChatOptions";
 
 const POLL_MS = 10_000;
 const BOARD_POLL_MS = 5 * 60_000;
+const KAKAO_USAGE_POLL_MS = 5 * 60_000;
+const KAKAO_ALERT_KEY = "cs-kakao-usage-alerted";
+
+type KakaoUsageBadge = { text: string; level: UsageLevel; route: "kakao" | "talktalk" };
+
+// 같은 결제 주기에서 이미 알린 단계보다 올라갔을 때만 true(브라우저에 기억)
+function shouldAlertKakao(cycle: string, level: UsageLevel) {
+  const rank = LEVEL_RANK[level];
+  if (!rank) return false;
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(KAKAO_ALERT_KEY) ?? "null") as { cycle?: string; rank?: number } | null;
+    if (saved && saved.cycle === cycle && (saved.rank ?? 0) >= rank) return false;
+    window.localStorage.setItem(KAKAO_ALERT_KEY, JSON.stringify({ cycle, rank }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const SOUND_KEY = "cs_admin_sound";
 const COLLAPSE_KEY = "cs_admin_nav_collapsed";
 
@@ -120,6 +140,7 @@ export function AdminNav() {
   const [talkCount, setTalkCount] = useState<number | null>(null);
   const [kakaoCount, setKakaoCount] = useState<number | null>(null);
   const [boardCount, setBoardCount] = useState<number | null>(null);
+  const [kakaoUsage, setKakaoUsage] = useState<KakaoUsageBadge | null>(null);
   const [soundOn, setSoundOn] = useState(true);
   // 사이드바 접힘 — 상담할 때 화면을 넓게 쓰도록 아이콘만 남긴다(브라우저에 기억)
   const [collapsed, setCollapsed] = useState(false);
@@ -250,6 +271,61 @@ export function AdminNav() {
     };
   }, []);
 
+  // 카카오 상담톡 사용량 — 사이드바 [카카오 사용량] 옆 숫자. 80%·전환·소진 단계에 처음 들어서면 PC 알림(결제 주기마다 단계별 한 번).
+  useEffect(() => {
+    let alive = true;
+    async function load() {
+      if (document.hidden) return;
+      try {
+        const response = await fetch("/api/admin/kakao-usage", { cache: "no-store" });
+        if (!response.ok) return;
+        const body = (await response.json()) as {
+          configured?: boolean;
+          route?: "kakao" | "talktalk";
+          level?: UsageLevel;
+          usage?: { used: number; included: number; remaining: number; cycleEnd: string } | null;
+        };
+        if (!alive) return;
+        const route = body.route === "talktalk" ? "talktalk" : "kakao";
+        const level = body.level ?? "unknown";
+        const usage = body.usage;
+        if (!body.configured || !usage) {
+          setKakaoUsage(route === "talktalk" ? { text: "톡톡", level: "switch", route } : null);
+          return;
+        }
+        setKakaoUsage({ text: `${usage.used}/${usage.included}`, level, route });
+        if (!shouldAlertKakao(usage.cycleEnd, level)) return;
+        if (soundRef.current) playChime();
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+          const notification = new Notification("카카오 상담톡 사용량", {
+            body:
+              level === "empty"
+                ? `이번 결제 주기 ${usage.included}건을 다 썼어요. 새 카카오 상담은 받을 수 없어요.`
+                : route === "talktalk"
+                  ? `남은 건수가 ${usage.remaining}건이라 홈페이지 카톡 버튼을 네이버 톡톡으로 돌렸어요.`
+                  : `이번 결제 주기 ${usage.used}/${usage.included}건을 썼어요(남은 ${usage.remaining}건).`,
+            tag: "cs-kakao-usage",
+          });
+          notification.onclick = () => {
+            window.focus();
+            window.location.href = "/admin/kakao-usage";
+          };
+        }
+      } catch {
+        // 다음 주기에 다시 시도
+      }
+    }
+    const refresh = () => void load();
+    void load();
+    const timer = window.setInterval(() => void load(), KAKAO_USAGE_POLL_MS);
+    window.addEventListener(KAKAO_USAGE_CHANGED_EVENT, refresh);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener(KAKAO_USAGE_CHANGED_EVENT, refresh);
+    };
+  }, []);
+
   // 다른 화면을 보고 있을 때 새 상담이 있으면 탭 제목을 깜빡여 눈에 띄게 한다.
   // 실시간 상담 콘솔 화면은 자체적으로 제목에 건수를 표시하므로 건드리지 않는다.
   useEffect(() => {
@@ -361,6 +437,24 @@ export function AdminNav() {
                 <Link href={`/admin/live-chat?via=${KAKAO_VIA}`} className="admin-nav-sub">
                   <span className="admin-nav-label">카카오 상담톡</span>
                   {kakaoCount ? <span className="unanswered-count">{kakaoCount}</span> : null}
+                </Link>
+              )}
+              {item.href === "/admin/live-chat" && !collapsed && (
+                <Link
+                  href="/admin/kakao-usage"
+                  className={isActive("/admin/kakao-usage") ? "admin-nav-sub is-usage is-active" : "admin-nav-sub is-usage"}
+                  title={
+                    kakaoUsage?.route === "talktalk"
+                      ? `카카오 상담톡 ${kakaoUsage.text === "톡톡" ? "" : `${kakaoUsage.text}건 · `}홈페이지 카톡 버튼이 지금 네이버 톡톡으로 가요`
+                      : "카카오 상담톡 이번 결제 주기 사용량"
+                  }
+                >
+                  <span className="admin-nav-label">카카오 사용량</span>
+                  {kakaoUsage ? (
+                    <span className={`admin-nav-usage is-${kakaoUsage.level}`}>
+                      {kakaoUsage.text}
+                    </span>
+                  ) : null}
                 </Link>
               )}
               {!collapsed &&

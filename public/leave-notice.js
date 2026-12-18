@@ -18,6 +18,14 @@
       ? given
       : null;
 
+  // 카톡 버튼 → 톡톡 전환(chat-route.js)도 같은 곳에서 함께 불러온다 — cafe24 에 따로 심지 않아도 되게. 미리보기 틀에서는 안 부른다.
+  if (window.location.href !== "about:srcdoc" && !window.__yogiboChatRoute) {
+    var routeScript = document.createElement("script");
+    routeScript.src = base + "/chat-route.js";
+    routeScript.async = true;
+    (document.head || document.documentElement).appendChild(routeScript);
+  }
+
   function kstToday() {
     return new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   }
