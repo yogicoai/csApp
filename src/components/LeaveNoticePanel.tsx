@@ -3,12 +3,16 @@
 import { ChevronDown, Copy, Download, ImagePlus, Loader2, Megaphone, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CLOSURE_CHANGED_EVENT } from "@/components/LiveChat";
+import { shareOrigin, shareText } from "@/lib/appUrl";
 import {
   DATE_TOKEN,
   type LeaveNoticeSettings,
   type LeavePeriod,
   NOTES_MAX,
+  NOTICE_BRAND_LABEL,
+  NOTICE_BRANDS,
   NOTICE_FONT,
+  type NoticeBrand,
   PRETENDARD_CSS_URL,
 } from "@/lib/leaveNotice";
 import { dayLabel, kstToday, LIVE_CHAT_HOURS_LABEL } from "@/lib/liveChatHours";
@@ -18,16 +22,19 @@ import { LIVE_CHAT_IMAGE_MAX_BYTES } from "@/lib/liveChatOptions";
 // 같은 내용을 이미지(톡톡·카카오 공지용)·HTML 로도 내려받는다. 문구는 고칠 수 있고 비우면 기본 문구로 돌아간다.
 // 미리보기는 홈페이지(PC·휴대폰)에 뜨는 모습과 공지 이미지를 보여 주고, 예정된 휴무가 없으면 예시 날짜로 보여 준다.
 // 팝업 방식은 휴무마다 고른다 — 기본 안내(문구로 자동) 또는 이미지 직접 등록(CS 가 만든 그림 한 장, 앱 DB 에 보관).
+// 브랜드(요기보·샐리필) 홈페이지마다 팝업을 따로 정한다 — 위 [요기보]·[샐리필] 탭. 이미지를 안 올린 브랜드는 그 브랜드 기본 문구.
+// 따로 켜고 끄지 않는다 — 휴무를 지정하면 그 기간에 자동으로 뜬다.
 
-type PeriodView = LeavePeriod & { showing: boolean; until: string; html: string; imageUrl: string; imageMissing: boolean };
+type BrandView = { image: string; imageMissing: boolean; imageUrl: string; html: string };
+type PeriodView = LeavePeriod & { showing: boolean; until: string; brands: Record<NoticeBrand, BrandView> };
 
 const NOTICE_IMAGE_ACCEPT = "image/jpeg,image/png,image/gif";
 const NOTICE_IMAGE_MB = (LIVE_CHAT_IMAGE_MAX_BYTES / 1_000_000).toFixed(1);
 const IMAGE_EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" };
 
 type NoticeData = {
-  settings: LeaveNoticeSettings;
-  defaults: LeaveNoticeSettings;
+  settings: Record<NoticeBrand, LeaveNoticeSettings>;
+  defaults: Record<NoticeBrand, LeaveNoticeSettings>;
   periods: PeriodView[];
   sample: PeriodView | null;
 };
@@ -74,12 +81,13 @@ const PREVIEW_SITE_CSS = [
   "@media (max-width:600px){header{height:52px;padding:0 16px}nav{gap:8px}nav i{width:20px}",
   ".hero{height:200px;margin:14px 16px}.grid{grid-template-columns:repeat(2,1fr);gap:10px;padding:0 16px 16px}}",
 ].join("");
-const PREVIEW_SITE_HTML = `<header><b>yogibo</b><nav><i></i><i></i><i></i><i></i></nav></header><div class="hero"></div><div class="grid">${"<i></i>".repeat(8)}</div>`;
+const previewSiteHtml = (brand: NoticeBrand) =>
+  `<header><b>${brand === "yogibo" ? "yogibo" : NOTICE_BRAND_LABEL[brand]}</b><nav><i></i><i></i><i></i><i></i></nav></header><div class="hero"></div><div class="grid">${"<i></i>".repeat(8)}</div>`;
 
-function popupPreviewDoc(origin: string, period: PeriodView) {
+function popupPreviewDoc(origin: string, period: PeriodView, brand: NoticeBrand) {
   // 내용은 글자로만 넘긴다(</script> 가 끼어들지 않게 < 를 이스케이프).
-  const notice = JSON.stringify({ id: period.id, html: period.html }).replace(/</g, "\\u003c");
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="${PRETENDARD_CSS_URL}"><style>${PREVIEW_SITE_CSS}</style></head><body>${PREVIEW_SITE_HTML}<script>window.__yogiboLeaveNoticePreview=${notice}</script><script src="${origin}/leave-notice.js"></script></body></html>`;
+  const notice = JSON.stringify({ id: period.id, html: period.brands[brand].html }).replace(/</g, "\\u003c");
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="${PRETENDARD_CSS_URL}"><style>${PREVIEW_SITE_CSS}</style></head><body>${previewSiteHtml(brand)}<script>window.__yogiboLeaveNoticePreview=${notice}</script><script src="${origin}/leave-notice.js"></script></body></html>`;
 }
 
 // 미리보기 위 한 줄 — 언제 홈페이지에 뜨는지(예시면 예시라고)
@@ -87,8 +95,7 @@ function exposureNote(period: PeriodView, isSample: boolean) {
   if (isSample) {
     return `예시예요 — 예정된 휴무가 없어서 ${period.dateLabel} 하루 연차로 보여 드려요. 달력에서 휴무를 지정하면 그 날짜로 바뀌어요.`;
   }
-  if (!period.popup) return "팝업이 꺼져 있어 홈페이지에는 뜨지 않아요. 이미지·HTML 은 그대로 쓸 수 있어요.";
-  return `홈페이지 노출: ${dayLabel(period.showFrom)}부터 상담 재개(${period.resumeLabel}) 전까지, 운영시간(${LIVE_CHAT_HOURS_LABEL})에만${period.showing ? " — 지금 노출 중" : ""}`;
+  return `홈페이지 노출(자동): ${dayLabel(period.showFrom)}부터 상담 재개(${period.resumeLabel}) 전까지, 운영시간(${LIVE_CHAT_HOURS_LABEL})에만${period.showing ? " — 지금 노출 중" : ""}`;
 }
 
 // 공지 이미지 — 서버가 그때그때 만드는 PNG(글꼴을 받아 그려서 1~2초 걸린다)
@@ -115,7 +122,6 @@ function NoticeImage({ src }: { src: string }) {
 }
 
 function periodState(period: PeriodView) {
-  if (!period.popup) return { className: "is-off", label: "팝업 꺼짐" };
   if (period.showing) return { className: "is-on", label: "지금 홈페이지에 노출 중" };
   // 노출 기간이지만 지금은 운영시간 밖이라 뜨지 않는 때
   if (period.showFrom <= kstToday()) return { className: "is-soon", label: `운영시간(${LIVE_CHAT_HOURS_LABEL})에 노출` };
@@ -157,7 +163,9 @@ export function LeaveNoticePanel() {
   // 미리보기에서 닫은 팝업 다시 띄우기 · 문구를 고치면 공지 이미지도 새로 받기
   const [replay, setReplay] = useState(0);
   const [version, setVersion] = useState(0);
-  // '이미지 직접 등록'을 골랐지만 아직 이미지를 올리지 않은 휴무(id) — 올리기 전까지 홈페이지에는 기본 안내가 뜬다.
+  // 보고 고치는 브랜드 홈페이지(요기보·샐리필) — 팝업 방식·미리보기·내려받기·문구 수정이 이 브랜드 것
+  const [brand, setBrand] = useState<NoticeBrand>("yogibo");
+  // '이미지 직접 등록'을 골랐지만 아직 이미지를 올리지 않은 휴무·브랜드("기간id:브랜드") — 올리기 전까지 홈페이지에는 기본 안내가 뜬다.
   const [pickImageFor, setPickImageFor] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -191,15 +199,18 @@ export function LeaveNoticePanel() {
   const selected = data?.periods.find((period) => period.id === selectedId) ?? null;
   const shown = selected ?? data?.sample ?? null;
   const isSample = !selected && Boolean(shown);
+  const brandLabel = NOTICE_BRAND_LABEL[brand];
+  const pickKey = (period: PeriodView) => `${period.id}:${brand}`;
   // 팝업 방식 — 올린 이미지가 있으면(지워졌어도) 이미지 직접 등록, 막 고르고 아직 안 올렸어도 이미지 직접 등록
-  const imageKind = Boolean(selected && (selected.image || pickImageFor === selected.id));
+  const selectedBrand = selected ? selected.brands[brand] : null;
+  const imageKind = Boolean(selected && selectedBrand && (selectedBrand.image || pickImageFor === pickKey(selected)));
 
-  // 휴무 기간 날짜 전체에 팝업 설정을 넣는다(켜기·끄기, 팝업 방식).
-  async function patchPeriod(period: PeriodView, change: { popup?: boolean; noticeImage?: string }) {
+  // 휴무 기간 날짜 전체에 지금 브랜드의 팝업 방식을 넣는다("" = 기본 안내, 토큰 = 직접 올린 이미지).
+  async function patchPeriod(period: PeriodView, noticeImage: string) {
     const response = await fetch("/api/admin/live-chat-closures", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dates: period.days.map((day) => day.date), ...change }),
+      body: JSON.stringify({ dates: period.days.map((day) => day.date), brand, noticeImage }),
     });
     if (response.ok) return "";
     const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -209,27 +220,27 @@ export function LeaveNoticePanel() {
   async function chooseBasic(period: PeriodView) {
     if (busy) return;
     setPickImageFor("");
-    if (!period.image) return;
+    if (!period.brands[brand].image) return;
     setBusy(true);
     setMessage("");
     setError("");
     try {
-      const failed = await patchPeriod(period, { noticeImage: "" });
+      const failed = await patchPeriod(period, "");
       if (failed) {
         setError(failed);
         return;
       }
       await load();
-      setMessage(`${period.dateLabel} 휴무 팝업을 기본 안내로 바꿨어요. 홈페이지 팝업에는 1분쯤 뒤에 반영돼요.`);
+      setMessage(`${period.dateLabel} ${brandLabel} 휴무 팝업을 기본 안내로 바꿨어요. 홈페이지 팝업에는 1분쯤 뒤에 반영돼요.`);
     } finally {
       setBusy(false);
     }
   }
 
   function chooseImage(period: PeriodView) {
-    if (busy || period.image) return;
+    if (busy || period.brands[brand].image) return;
     setMessage("");
-    setPickImageFor(period.id);
+    setPickImageFor(pickKey(period));
   }
 
   async function uploadNoticeImage(period: PeriodView, file: File) {
@@ -250,34 +261,14 @@ export function LeaveNoticePanel() {
         setError(body.error ?? "이미지를 올리지 못했어요. 잠시 후 다시 올려 주세요.");
         return;
       }
-      const failed = await patchPeriod(period, { noticeImage: body.token });
+      const failed = await patchPeriod(period, body.token);
       if (failed) {
         setError(failed);
         return;
       }
       setPickImageFor("");
       await load();
-      setMessage(
-        `${period.dateLabel} 휴무 팝업을 올린 이미지로 바꿨어요. 홈페이지 팝업에는 1분쯤 뒤에 반영돼요.${period.popup ? "" : " 지금은 팝업이 꺼져 있어 홈페이지에는 뜨지 않아요."}`,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function togglePopup(period: PeriodView) {
-    if (busy) return;
-    setBusy(true);
-    setMessage("");
-    try {
-      const failed = await patchPeriod(period, { popup: !period.popup });
-      if (failed) {
-        setError(failed);
-        return;
-      }
-      setError("");
-      await load();
-      setMessage(`${period.dateLabel} 휴무 팝업을 ${period.popup ? "껐어요" : "켰어요"}.`);
+      setMessage(`${period.dateLabel} ${brandLabel} 휴무 팝업을 올린 이미지로 바꿨어요. 홈페이지 팝업에는 1분쯤 뒤에 반영돼요.`);
     } finally {
       setBusy(false);
     }
@@ -289,7 +280,9 @@ export function LeaveNoticePanel() {
     setMessage("");
     setError("");
     try {
-      const response = await fetch(`/api/admin/leave-notice/image?id=${encodeURIComponent(period.id)}`, { cache: "no-store" });
+      const response = await fetch(`/api/admin/leave-notice/image?id=${encodeURIComponent(period.id)}&brand=${brand}`, {
+        cache: "no-store",
+      });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         setError(body.error ?? "이미지를 만들지 못했어요.");
@@ -300,7 +293,7 @@ export function LeaveNoticePanel() {
       const link = document.createElement("a");
       link.href = url;
       // 직접 올린 이미지는 올린 형식(JPG·PNG·GIF) 그대로 받는다
-      link.download = `고객센터-휴무-안내-${period.start}.${IMAGE_EXTENSIONS[blob.type] ?? "png"}`;
+      link.download = `고객센터-휴무-안내-${brandLabel}-${period.start}.${IMAGE_EXTENSIONS[blob.type] ?? "png"}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
       setMessage("이미지를 내려받았어요. 톡톡·카카오 공지에 올리면 돼요.");
@@ -330,7 +323,7 @@ export function LeaveNoticePanel() {
 
   function startEdit() {
     if (!data) return;
-    setForm({ ...data.settings, notes: withNoteRows(data.settings.notes) });
+    setForm({ ...data.settings[brand], notes: withNoteRows(data.settings[brand].notes) });
     setEditing(true);
     setMessage("");
     if (!open) toggleOpen(true);
@@ -344,7 +337,7 @@ export function LeaveNoticePanel() {
       const response = await fetch("/api/admin/leave-notice", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...next, notes: next.notes.filter((note) => note.text.trim()) }),
+        body: JSON.stringify({ ...next, brand, notes: next.notes.filter((note) => note.text.trim()) }),
       });
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
@@ -353,14 +346,21 @@ export function LeaveNoticePanel() {
       }
       await load();
       setEditing(false);
-      setMessage("팝업 문구를 저장했어요. 미리보기와 홈페이지 팝업에 바로 반영돼요.");
+      setMessage(`${brandLabel} 팝업 문구를 저장했어요. 미리보기와 홈페이지 팝업에 바로 반영돼요.`);
     } finally {
       setBusy(false);
     }
   }
 
-  const installCode = origin ? `<script src="${origin}/leave-notice.js" defer></script>` : "";
-  const isLocal = /localhost|127\.0\.0\.1/.test(origin);
+  // 설치 코드 — 브랜드 홈페이지마다 한 번. 샐리필은 data-brand 로 샐리필 팝업을 받는다.
+  //  이 PC(localhost)에서 열어도 앱 서버 주소로 만든다(lib/appUrl).
+  const installCodes = origin
+    ? NOTICE_BRANDS.map(({ key, label }) => ({
+        key,
+        label,
+        code: `<script src="${shareOrigin(origin)}/leave-notice.js"${key === "yogibo" ? "" : ` data-brand="${key}"`} defer></script>`,
+      }))
+    : [];
 
   return (
     <section className="ln-panel" aria-label="홈페이지 휴무 팝업">
@@ -370,10 +370,10 @@ export function LeaveNoticePanel() {
           <strong>홈페이지 휴무 팝업</strong>
           {open ? (
             <p>
-              지정한 휴무를 기간으로 묶어 cafe24 홈페이지에 팝업으로 띄워요 — 휴무 첫날부터 상담이 다시 열릴 때까지, 운영시간(
-              {LIVE_CHAT_HOURS_LABEL})에만 보여요(휴무 전에는 미리 띄우지 않아요). 휴무마다 팝업 방식을 고를 수 있어요 — 기본
-              안내(아래 문구로 자동) 또는 이미지 직접 등록(만든 그림 한 장). 같은 내용을 이미지로 내려받아 톡톡·카카오 공지에도
-              쓸 수 있어요.
+              지정한 휴무를 기간으로 묶어 요기보·샐리필 홈페이지에 팝업으로 자동으로 띄워요 — 따로 켤 필요 없이, 휴무 첫날부터
+              상담이 다시 열릴 때까지 운영시간({LIVE_CHAT_HOURS_LABEL})에만 보여요(휴무 전에는 미리 띄우지 않아요). 브랜드마다
+              팝업을 따로 정해요 — 직접 만든 그림을 올리거나, 안 올리면 그 브랜드 기본 문구로 떠요. 같은 내용을 이미지로 내려받아
+              톡톡·카카오 공지에도 쓸 수 있어요.
             </p>
           ) : (
             data && (
@@ -399,8 +399,11 @@ export function LeaveNoticePanel() {
 
       {open && editing && form && (
         <div className="ln-form">
-          {data?.periods.some((period) => period.image) && (
-            <p className="ln-form-note">이 문구는 &lsquo;기본 안내&rsquo; 방식 휴무에만 쓰여요. 이미지를 직접 올린 휴무는 올린 그림이 그대로 떠요.</p>
+          <p className="ln-form-title">{brandLabel} 홈페이지 기본 안내 문구</p>
+          {data?.periods.some((period) => period.brands[brand].image) && (
+            <p className="ln-form-note">
+              이 문구는 {brandLabel}{" "}팝업을 &lsquo;기본 안내&rsquo;로 둔 휴무에만 쓰여요. 이미지를 직접 올린 휴무는 올린 그림이 그대로 떠요.
+            </p>
           )}
           <label>
             <span>제목</span>
@@ -459,7 +462,7 @@ export function LeaveNoticePanel() {
               type="button"
               className="ln-ghost"
               disabled={busy || !data}
-              onClick={() => data && setForm({ ...data.defaults, notes: withNoteRows(data.defaults.notes) })}
+              onClick={() => data && setForm({ ...data.defaults[brand], notes: withNoteRows(data.defaults[brand].notes) })}
             >
               기본 문구로
             </button>
@@ -487,17 +490,16 @@ export function LeaveNoticePanel() {
                       <span>상담 재개 {period.resumeLabel}</span>
                       <span className="ln-period-tags">
                         <em className={`ln-state ${state.className}`}>{state.label}</em>
-                        {period.image && (
-                          <em className={period.imageMissing ? "ln-tag is-warn" : "ln-tag"}>
-                            {period.imageMissing ? "이미지 지워짐" : "직접 올린 이미지"}
-                          </em>
-                        )}
+                        {NOTICE_BRANDS.map(({ key, label }) => {
+                          const view = period.brands[key];
+                          return view.image ? (
+                            <em key={key} className={view.imageMissing ? "ln-tag is-warn" : "ln-tag"}>
+                              {label} {view.imageMissing ? "이미지 지워짐" : "이미지"}
+                            </em>
+                          ) : null;
+                        })}
                       </span>
                     </button>
-                    <label className="ln-switch" title="이 휴무의 홈페이지 팝업 켜기·끄기">
-                      <input type="checkbox" checked={period.popup} disabled={busy} onChange={() => void togglePopup(period)} />
-                      <span>팝업</span>
-                    </label>
                   </li>
                 );
               })}
@@ -506,11 +508,33 @@ export function LeaveNoticePanel() {
 
           {shown && (
             <div className="ln-preview-wrap">
+              <div className="ln-brand-row">
+                <span id="ln-brand-label">홈페이지</span>
+                <div className="ln-brand-tabs" role="tablist" aria-labelledby="ln-brand-label">
+                  {NOTICE_BRANDS.map(({ key, label }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={brand === key}
+                      disabled={editing && brand !== key}
+                      title={editing && brand !== key ? "문구를 고치는 중에는 브랜드를 바꿀 수 없어요" : undefined}
+                      onClick={() => {
+                        setBrand(key);
+                        setPickImageFor("");
+                        setMessage("");
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <p className={isSample ? "ln-when is-sample" : "ln-when"}>{exposureNote(shown, isSample)}</p>
-              {selected && (
+              {selected && selectedBrand && (
                 <div className="ln-kind-box">
                   <div className="ln-kind-row">
-                    <span id="ln-kind-label">팝업 방식</span>
+                    <span id="ln-kind-label">{brandLabel} 팝업 방식</span>
                     <div className="ln-kind" role="radiogroup" aria-labelledby="ln-kind-label">
                       <button
                         type="button"
@@ -534,21 +558,21 @@ export function LeaveNoticePanel() {
                   </div>
                   {imageKind ? (
                     <div className="ln-image-pick">
-                      {selected.imageUrl ? (
+                      {selectedBrand.imageUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element -- 앱 DB 에 보관한 사진(크기 제각각)
-                        <img src={selected.imageUrl} alt="올린 휴무 팝업 이미지" />
+                        <img src={selectedBrand.imageUrl} alt={`올린 ${brandLabel} 휴무 팝업 이미지`} />
                       ) : (
                         <div className="ln-image-empty">
                           <ImagePlus size={20} />
                         </div>
                       )}
                       <div className="ln-image-side">
-                        {selected.imageMissing ? (
+                        {selectedBrand.imageMissing ? (
                           <p className="ln-image-warn">
                             올린 이미지를 찾을 수 없어 지금은 기본 안내가 떠요. 이미지를 다시 올려 주세요.
                           </p>
                         ) : (
-                          !selected.imageUrl && <p>이미지를 올리기 전까지는 홈페이지에 기본 안내가 떠요.</p>
+                          !selectedBrand.imageUrl && <p>이미지를 올리기 전까지는 {brandLabel} 홈페이지에 기본 안내가 떠요.</p>
                         )}
                         <button
                           type="button"
@@ -557,7 +581,7 @@ export function LeaveNoticePanel() {
                           onClick={() => fileRef.current?.click()}
                         >
                           {busy ? <Loader2 size={14} className="spin-icon" /> : <ImagePlus size={14} />}
-                          {selected.imageUrl ? "다른 이미지로 바꾸기" : "이미지 올리기"}
+                          {selectedBrand.imageUrl ? "다른 이미지로 바꾸기" : "이미지 올리기"}
                         </button>
                         <em>
                           JPG·PNG·GIF, {NOTICE_IMAGE_MB}MB까지. 팝업 폭(최대 560px)에 맞춰 줄어들어요 — 가로 1120px 정도로 만들면
@@ -578,8 +602,8 @@ export function LeaveNoticePanel() {
                     </div>
                   ) : (
                     <p className="ln-kind-note">
-                      &lsquo;문구 수정&rsquo;의 제목·본문·안내로 팝업을 자동으로 만들어요. 직접 만든 그림을 띄우려면 &lsquo;이미지 직접
-                      등록&rsquo;을 고르세요.
+                      {brandLabel}{" "}&lsquo;문구 수정&rsquo;의 제목·본문·안내로 팝업을 자동으로 만들어요. 직접 만든 그림을 띄우려면
+                      &lsquo;이미지 직접 등록&rsquo;을 고르세요.
                     </p>
                   )}
                 </div>
@@ -600,8 +624,8 @@ export function LeaveNoticePanel() {
               </div>
               {mode === "image" ? (
                 <NoticeImage
-                  key={`${shown.id}:${version}`}
-                  src={`/api/admin/leave-notice/image?id=${encodeURIComponent(shown.id)}&v=${version}`}
+                  key={`${shown.id}:${brand}:${version}`}
+                  src={`/api/admin/leave-notice/image?id=${encodeURIComponent(shown.id)}&brand=${brand}&v=${version}`}
                 />
               ) : (
                 <div className={`ln-stage is-${mode}`}>
@@ -611,14 +635,14 @@ export function LeaveNoticePanel() {
                         <i />
                         <i />
                         <i />
-                        <span>yogibo.kr</span>
+                        <span>{brand === "yogibo" ? "yogibo.kr" : `${brandLabel} 홈페이지`}</span>
                       </div>
                     )}
                     <iframe
-                      key={`${mode}:${replay}`}
-                      title="홈페이지 팝업 미리보기"
+                      key={`${mode}:${brand}:${replay}`}
+                      title={`${brandLabel} 홈페이지 팝업 미리보기`}
                       sandbox="allow-scripts"
-                      srcDoc={popupPreviewDoc(origin, shown)}
+                      srcDoc={popupPreviewDoc(origin, shown, brand)}
                     />
                   </div>
                 </div>
@@ -633,7 +657,9 @@ export function LeaveNoticePanel() {
                   <button
                     type="button"
                     className="ln-ghost"
-                    onClick={() => void copyText(shown.html, "팝업 HTML 을 복사했어요. cafe24 팝업 내용(HTML)에 붙여 넣으면 돼요.")}
+                    onClick={() =>
+                      void copyText(shareText(shown.brands[brand].html), `${brandLabel} 팝업 HTML 을 복사했어요. cafe24 팝업 내용(HTML)에 붙여 넣으면 돼요.`)
+                    }
                   >
                     <Copy size={14} /> HTML 복사
                   </button>
@@ -646,18 +672,25 @@ export function LeaveNoticePanel() {
 
       {open && (
         <details className="ln-install">
-          <summary>cafe24 자동 팝업 설치 코드 (한 번만)</summary>
+          <summary>cafe24 자동 팝업 설치 코드 (홈페이지마다 한 번만)</summary>
           <p>
-            cafe24 디자인 편집에서 공통 레이아웃 맨 아래에 아래 한 줄을 넣어 두면, 위 목록의 &lsquo;팝업&rsquo;이 켜진 휴무만
-            노출 기간의 운영시간({LIVE_CHAT_HOURS_LABEL})에 자동으로 떠요(고객은 &lsquo;오늘 하루 보지 않기&rsquo;로 닫을 수 있어요).
-            {isLocal && " 지금 주소는 이 PC 주소라, 서버에 올린 뒤 그 주소로 된 코드를 넣어야 해요."}
+            cafe24 디자인 편집에서 공통 레이아웃 맨 아래에 그 홈페이지 줄을 넣어 두면, 지정한 휴무의 노출 기간 운영시간(
+            {LIVE_CHAT_HOURS_LABEL})에 자동으로 떠요(고객은 &lsquo;오늘 하루 보지 않기&rsquo;로 닫을 수 있어요). 샐리필 줄에는
+            data-brand 가 붙어 있어 샐리필 팝업이 떠요.
           </p>
-          <div className="ln-code">
-            <code>{installCode}</code>
-            <button type="button" className="ln-ghost" onClick={() => void copyText(installCode, "설치 코드를 복사했어요.")}>
-              <Copy size={14} /> 복사
-            </button>
-          </div>
+          {installCodes.map((item) => (
+            <div key={item.key} className="ln-code">
+              <b>{item.label}</b>
+              <code>{item.code}</code>
+              <button
+                type="button"
+                className="ln-ghost"
+                onClick={() => void copyText(item.code, `${item.label} 홈페이지 설치 코드를 복사했어요.`)}
+              >
+                <Copy size={14} /> 복사
+              </button>
+            </div>
+          ))}
         </details>
       )}
     </section>

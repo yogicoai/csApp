@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/adminAuth";
 import { connectDB } from "@/lib/db";
+import { BRAND_IMAGE_FIELD } from "@/lib/leaveNoticeServer";
 import { NOT_DELETED } from "@/lib/liveChat";
 import { isDayString, isWeekend, kstDayRange, kstToday, shiftDay } from "@/lib/liveChatHours";
 import { IMAGE_TOKEN_PATTERN } from "@/lib/liveChatImages";
@@ -102,16 +103,16 @@ export async function POST(request: Request) {
   return NextResponse.json({ closure: closures[0], closures, count: closures.length }, { status: 201 });
 }
 
-const popupSchema = z
-  .object({
-    dates: z.array(z.string()).min(1).max(MAX_RANGE_DAYS),
-    popup: z.boolean().optional(),
-    // 팝업 방식 — "" 는 기본 안내, 토큰은 직접 올린 이미지(/api/admin/faq-images 로 먼저 올린 것)
-    noticeImage: z.union([z.literal(""), z.string().regex(IMAGE_TOKEN_PATTERN)]).optional(),
-  })
-  .refine((value) => value.popup !== undefined || value.noticeImage !== undefined);
+const popupSchema = z.object({
+  dates: z.array(z.string()).min(1).max(MAX_RANGE_DAYS),
+  // 어느 홈페이지 팝업인지(없으면 요기보 — 예전 화면 호환)
+  brand: z.enum(["yogibo", "sallyfeel"]).optional(),
+  // 팝업 방식 — "" 는 기본 안내, 토큰은 직접 올린 이미지(/api/admin/faq-images 로 먼저 올린 것)
+  noticeImage: z.union([z.literal(""), z.string().regex(IMAGE_TOKEN_PATTERN)]),
+});
 
-// 홈페이지 휴무 팝업 켜기·끄기, 팝업 방식(기본 안내 · 직접 올린 이미지) — 연차 관리의 휴무 기간에서 그 기간 날짜를 한 번에 바꾼다.
+// 홈페이지 휴무 팝업 방식(기본 안내 · 직접 올린 이미지)을 브랜드별로 — 연차 관리의 휴무 기간에서 그 기간 날짜를 한 번에 바꾼다.
+// 팝업은 따로 켜고 끄지 않는다(휴무 기간에 자동으로 뜬다) — 예전 화면이 보내는 popup 값은 무시된다.
 export async function PATCH(request: Request) {
   const denied = await requireAdmin();
   if (denied) return denied;
@@ -120,12 +121,12 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "날짜를 확인해 주세요." }, { status: 400 });
   }
   await connectDB();
-  const { dates, popup, noticeImage } = parsed.data;
+  const { dates, noticeImage } = parsed.data;
+  const brand = parsed.data.brand ?? "yogibo";
   if (noticeImage && !(await FaqImage.exists({ token: noticeImage }))) {
     return NextResponse.json({ error: "올린 이미지를 찾을 수 없어요. 이미지를 다시 올려 주세요." }, { status: 400 });
   }
-  const set = { ...(popup !== undefined ? { popup } : {}), ...(noticeImage !== undefined ? { noticeImage } : {}) };
-  const result = await LiveChatClosure.updateMany({ date: { $in: dates } }, { $set: set });
+  const result = await LiveChatClosure.updateMany({ date: { $in: dates } }, { $set: { [BRAND_IMAGE_FIELD[brand]]: noticeImage } });
   return NextResponse.json({ ok: true, count: result.matchedCount });
 }
 

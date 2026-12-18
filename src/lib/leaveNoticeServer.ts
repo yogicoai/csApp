@@ -1,17 +1,20 @@
 import QRCode from "qrcode";
 import { connectDB } from "@/lib/db";
 import {
-  DEFAULT_LEAVE_NOTICE,
+  DEFAULT_NOTICES,
   isNoticeShowing,
   type LeaveDay,
   type LeaveNoticeSettings,
   type LeavePeriod,
   leavePeriods,
   NOTES_MAX,
+  NOTICE_BRANDS,
+  type NoticeBrand,
   popupHtml,
   resumeAt,
   SAMPLE_PERIOD_ID,
   samplePeriod,
+  withBrandImage,
 } from "@/lib/leaveNotice";
 import { kstToday, shiftDay } from "@/lib/liveChatHours";
 import { FaqImage } from "@/models/FaqImage";
@@ -22,10 +25,18 @@ import { LiveChatClosure } from "@/models/LiveChatClosure";
 
 type SettingDoc = Partial<LeaveNoticeSettings> | null;
 
-// 저장된 문구에 빈 값이 있으면 기본 문구로 채운다(QR 주소는 비우면 QR 없이).
+// 브랜드별 저장 자리 — 문구는 LeaveNoticeSetting 문서(요기보는 예전부터 쓰던 "default"),
+// 직접 올린 이미지는 LiveChatClosure 의 칸(요기보는 예전부터 쓰던 noticeImage).
+export const BRAND_SETTING_ID: Record<NoticeBrand, string> = { yogibo: "default", sallyfeel: "sallyfeel" };
+export const BRAND_IMAGE_FIELD: Record<NoticeBrand, "noticeImage" | "sallyfeelImage"> = {
+  yogibo: "noticeImage",
+  sallyfeel: "sallyfeelImage",
+};
+
+// 저장된 문구에 빈 값이 있으면 그 브랜드 기본 문구로 채운다(QR 주소는 비우면 QR 없이).
 // 예전에 저장한 leadDays(며칠 전부터 노출)는 더 이상 쓰지 않는다 — 팝업은 휴무 첫날부터만 뜬다(lib/leaveNotice).
-export function mergeNoticeSettings(doc: SettingDoc): LeaveNoticeSettings {
-  const fallback = DEFAULT_LEAVE_NOTICE;
+export function mergeNoticeSettings(doc: SettingDoc, brand: NoticeBrand = "yogibo"): LeaveNoticeSettings {
+  const fallback = DEFAULT_NOTICES[brand];
   return {
     title: doc?.title?.trim() || fallback.title,
     body: doc?.body?.trim() || fallback.body,
@@ -37,9 +48,14 @@ export function mergeNoticeSettings(doc: SettingDoc): LeaveNoticeSettings {
   };
 }
 
-export async function getNoticeSettings() {
+export async function getNoticeSettings(brand: NoticeBrand = "yogibo") {
   await connectDB();
-  return mergeNoticeSettings(await LeaveNoticeSetting.findById("default").lean<SettingDoc>());
+  return mergeNoticeSettings(await LeaveNoticeSetting.findById(BRAND_SETTING_ID[brand]).lean<SettingDoc>(), brand);
+}
+
+export async function getAllNoticeSettings(): Promise<Record<NoticeBrand, LeaveNoticeSettings>> {
+  const [yogibo, sallyfeel] = await Promise.all([getNoticeSettings("yogibo"), getNoticeSettings("sallyfeel")]);
+  return { yogibo, sallyfeel };
 }
 
 // 아직 끝나지 않은(상담이 다시 열리기 전) 휴무 기간 — 진행 중인 기간이 며칠 전부터 이어졌을 수 있어 조금 앞부터 읽는다.
@@ -47,20 +63,20 @@ export async function openPeriods(now = new Date()) {
   await connectDB();
   const today = kstToday();
   const docs = await LiveChatClosure.find({ date: { $gte: shiftDay(today, -31), $lte: shiftDay(today, 120) } })
-    .select({ date: 1, type: 1, popup: 1, noticeImage: 1 })
-    .lean<Array<{ date: string; type?: string; popup?: boolean; noticeImage?: string }>>();
+    .select({ date: 1, type: 1, noticeImage: 1, sallyfeelImage: 1 })
+    .lean<Array<{ date: string; type?: string; noticeImage?: string; sallyfeelImage?: string }>>();
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
   const days: LeaveDay[] = docs.map((doc) => ({
     date: doc.date,
     type: doc.type === "am" || doc.type === "pm" ? doc.type : "full",
-    popup: doc.popup !== false,
-    image: typeof doc.noticeImage === "string" ? doc.noticeImage : "",
+    images: { yogibo: text(doc.noticeImage), sallyfeel: text(doc.sallyfeelImage) },
   }));
   return leavePeriods(days).filter((period) => resumeAt(period) > now);
 }
 
-// 올린 팝업 이미지 가운데 이미 지워진 것(토큰) — 그런 휴무는 깨진 그림 대신 기본 안내로 띄운다.
+// 올린 팝업 이미지(모든 브랜드) 가운데 이미 지워진 것(토큰) — 그런 브랜드 팝업은 깨진 그림 대신 기본 안내로 띄운다.
 export async function missingNoticeImages(periods: LeavePeriod[]) {
-  const tokens = [...new Set(periods.map((period) => period.image).filter(Boolean))];
+  const tokens = [...new Set(periods.flatMap((period) => NOTICE_BRANDS.map(({ key }) => period.images[key])).filter(Boolean))];
   if (!tokens.length) return new Set<string>();
   await connectDB();
   const found = await FaqImage.find({ token: { $in: tokens } }, { token: 1 }).lean<Array<{ token: string }>>();
@@ -79,15 +95,16 @@ export async function noticeQrSvg(url: string) {
 }
 
 // origin: 이미지 팝업의 그림 주소에 붙일 이 서버 주소(홈페이지는 다른 도메인이라 절대 주소)
-export async function buildNoticeHtml(period: LeavePeriod, settings: LeaveNoticeSettings, origin: string) {
-  return popupHtml(period, settings, period.image ? "" : await noticeQrSvg(settings.qrUrl), origin);
+export async function buildNoticeHtml(period: LeavePeriod, brand: NoticeBrand, settings: LeaveNoticeSettings, origin: string) {
+  return popupHtml(period, brand, settings, period.images[brand] ? "" : await noticeQrSvg(settings.qrUrl), origin);
 }
 
-// 지금 홈페이지에 띄울 팝업 — 노출 중인 기간 가운데 가장 이른 것 하나
-export async function currentLeaveNotice(origin: string, now = new Date()) {
-  const settings = await getNoticeSettings();
+// 지금 그 브랜드 홈페이지에 띄울 팝업 — 노출 중인 기간 가운데 가장 이른 것 하나(이미지를 안 올렸으면 그 브랜드 기본 문구)
+export async function currentLeaveNotice(origin: string, brand: NoticeBrand = "yogibo", now = new Date()) {
   const found = (await openPeriods(now)).find((item) => isNoticeShowing(item, now));
   if (!found) return null;
-  const period = (await missingNoticeImages([found])).has(found.image) ? { ...found, image: "" } : found;
-  return { period, html: await buildNoticeHtml(period, settings, origin) };
+  const settings = await getNoticeSettings(brand);
+  const image = found.images[brand];
+  const period = image && (await missingNoticeImages([found])).has(image) ? withBrandImage(found, brand, "") : found;
+  return { period, html: await buildNoticeHtml(period, brand, settings, origin) };
 }

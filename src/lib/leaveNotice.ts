@@ -5,8 +5,10 @@ import { dayLabel, isLiveChatOpen, kstDayRange, type LeaveType, nextBusinessDay 
 // cafe24 에 한 번 심어 둔 스크립트(public/leave-notice.js)가 /api/notice/leave 를 불러 노출 기간에만 띄우고,
 // 같은 내용을 이미지(PNG)로도 내려받아 톡톡·카카오 공지에 쓴다. DB 의존성 없이 두어 서버·화면이 같이 쓴다.
 // 팝업 방식은 휴무 기간마다 고른다 — 기본 안내(위 문구로 자동) 또는 CS 가 직접 올린 이미지 한 장(2026-12-17 추가).
+// 브랜드(요기보·샐리필) 홈페이지마다 팝업을 따로 정한다 — 휴무 기간은 같고, 이미지·기본 문구만 브랜드별(2026-12-18 추가).
 // 노출 기간: 휴무 첫날부터 상담이 다시 열릴 때까지(그중 운영시간에만). 휴무 전에는 미리 띄우지 않는다
 //  — 예전에는 '며칠 전부터'(기본 3일) 띄웠는데, 다음 날 연차를 지정하자마자 홈페이지에 떠서 2026-12-17 뺐다.
+// 따로 켜고 끄지 않는다 — 휴무를 지정하면 그 기간에 자동으로 뜬다(예전 [팝업] 스위치를 꺼 둔 채 잊어 안 뜬 일이 있어 2026-12-18 뺐다).
 
 export type NoticeNote = { text: string; highlight: boolean };
 
@@ -40,15 +42,46 @@ export const DEFAULT_LEAVE_NOTICE: LeaveNoticeSettings = {
   qrUrl: "https://buly.kr/E7B8rPM",
 };
 
-export type LeaveDay = { date: string; type: LeaveType; popup?: boolean; image?: string };
+// 브랜드 — 요기보(yogibo.kr)·샐리필 홈페이지. 홈페이지의 스크립트가 data-brand(또는 주소)로 자기 브랜드를 알린다.
+export type NoticeBrand = "yogibo" | "sallyfeel";
+export const NOTICE_BRANDS: Array<{ key: NoticeBrand; label: string }> = [
+  { key: "yogibo", label: "요기보" },
+  { key: "sallyfeel", label: "샐리필" },
+];
+export const NOTICE_BRAND_LABEL: Record<NoticeBrand, string> = { yogibo: "요기보", sallyfeel: "샐리필" };
+
+export function noticeBrand(value: unknown): NoticeBrand {
+  return value === "sallyfeel" ? "sallyfeel" : "yogibo";
+}
+
+// 샐리필 기본 문구 — 요기보 문구에서 브랜드 이름을 바꾸고 요기보 전용 안내(챗봇 QR·소파 당일 출고)는 뺐다. [문구 수정]에서 고친다.
+export const DEFAULT_SALLYFEEL_NOTICE: LeaveNoticeSettings = {
+  title: DEFAULT_LEAVE_NOTICE.title,
+  body: `오늘도 저희 샐리필을 찾아주셔서 감사합니다.\n고객센터 내부 사정으로 인하여 ${DATE_TOKEN} 고객센터 운영이 임시중단 됩니다.\n부디 너른 양해 부탁드립니다.`,
+  resumePrefix: DEFAULT_LEAVE_NOTICE.resumePrefix,
+  notes: [
+    {
+      text: "상담 재개 전까지 전화 / 카카오톡 / 네이버톡톡 / 게시글 문의 및 취소 / 교환 / 반품 접수가 임시 중단됩니다.",
+      highlight: false,
+    },
+    { text: "주문 건은 정상적으로 접수 후 출고됩니다.", highlight: true },
+  ],
+  qrUrl: "",
+};
+
+export const DEFAULT_NOTICES: Record<NoticeBrand, LeaveNoticeSettings> = {
+  yogibo: DEFAULT_LEAVE_NOTICE,
+  sallyfeel: DEFAULT_SALLYFEEL_NOTICE,
+};
+
+export type LeaveDay = { date: string; type: LeaveType; images?: Partial<Record<NoticeBrand, string>> };
 
 export type LeavePeriod = {
   id: string; // "시작일_끝일" — '오늘 하루 보지 않기'와 화면 선택에 쓴다
   start: string;
   end: string;
   days: LeaveDay[];
-  popup: boolean;
-  image: string; // 직접 올린 팝업 이미지(FaqImage 토큰) — 비어 있으면 기본 안내
+  images: Record<NoticeBrand, string>; // 브랜드별 직접 올린 팝업 이미지(FaqImage 토큰) — 비어 있으면 그 브랜드의 기본 안내
   dateLabel: string; // "10월 30일(금)" · "10월 30일(금) 오후 ~ 11월 2일(월)"
   resumeDay: string;
   resumeTime: "10:00" | "14:00";
@@ -95,8 +128,10 @@ export function leavePeriods(days: LeaveDay[]): LeavePeriod[] {
       start: first.date,
       end: last.date,
       days: group,
-      popup: group.some((day) => day.popup !== false),
-      image: group.find((day) => day.image)?.image ?? "",
+      images: {
+        yogibo: group.find((day) => day.images?.yogibo)?.images?.yogibo ?? "",
+        sallyfeel: group.find((day) => day.images?.sallyfeel)?.images?.sallyfeel ?? "",
+      },
       dateLabel: group.length === 1 ? partLabel(first) : `${partLabel(first)} ~ ${partLabel(last)}`,
       resumeDay,
       resumeTime,
@@ -112,7 +147,7 @@ export function resumeAt(period: LeavePeriod) {
 
 // 지금 홈페이지에 띄울 때인가 — 휴무 첫날부터 상담이 다시 열릴 때까지, 그중 고객센터 운영시간(평일 10:00 ~ 17:30)에만
 export function isNoticeShowing(period: LeavePeriod, now = new Date()) {
-  return period.popup && isLiveChatOpen(now) && now >= kstDayRange(period.showFrom).start && now < resumeAt(period);
+  return isLiveChatOpen(now) && now >= kstDayRange(period.showFrom).start && now < resumeAt(period);
 }
 
 export const SAMPLE_PERIOD_ID = "sample";
@@ -148,7 +183,8 @@ export function bodyLines(settings: LeaveNoticeSettings, period: LeavePeriod) {
 
 // cafe24 팝업·미리보기용 HTML(인라인 스타일 한 덩어리) — qrSvg 는 서버가 qrcode 로 만든 SVG
 // 글자·여백은 clamp 로 PC 에서는 원래 크기, 휴대폰처럼 좁은 화면에서만 줄인다(인라인이라 미디어 쿼리 대신).
-export function noticeHtml(period: LeavePeriod, settings: LeaveNoticeSettings, qrSvg: string) {
+// 오른쪽 아래 표시: 요기보는 로고 그림, 샐리필은 로고 주소가 없어 이름 글자.
+export function noticeHtml(period: LeavePeriod, settings: LeaveNoticeSettings, qrSvg: string, brand: NoticeBrand = "yogibo") {
   const c = NOTICE_COLORS;
   // 좁은 화면에서 '10월 29일 / (목)', 'AM / 10:00' 처럼 끊기지 않게 날짜 덩어리는 한 줄로(기간은 ~ 에서만 넘어감)
   const keep = (text: string) => `<span style="white-space:nowrap">${escapeHtml(text)}</span>`;
@@ -176,7 +212,9 @@ export function noticeHtml(period: LeavePeriod, settings: LeaveNoticeSettings, q
     settings.qrUrl
       ? `<div style="width:clamp(66px,18vw,86px);height:clamp(66px,18vw,86px)">${qrSvg.replace("<svg ", '<svg width="100%" height="100%" ')}</div>`
       : "<div></div>",
-    `<img src="${YOGIBO_LOGO_URL}" alt="Yogibo" style="height:clamp(24px,6.5vw,30px);width:auto">`,
+    brand === "yogibo"
+      ? `<img src="${YOGIBO_LOGO_URL}" alt="Yogibo" style="height:clamp(24px,6.5vw,30px);width:auto">`
+      : `<span style="font-size:clamp(18px,5vw,22px);font-weight:800;color:${c.title}">${escapeHtml(NOTICE_BRAND_LABEL[brand])}</span>`,
     `</div></div>`,
   ].join("");
 }
@@ -191,7 +229,13 @@ export function noticeImageUrl(origin: string, token: string) {
   return `${origin}${FAQ_IMAGE_PATH}${token}`;
 }
 
-// 팝업 내용 — 이미지를 올린 휴무면 그 이미지, 아니면 기본 안내(문구 설정). qrSvg 는 기본 안내일 때만 쓴다.
-export function popupHtml(period: LeavePeriod, settings: LeaveNoticeSettings, qrSvg: string, origin: string) {
-  return period.image ? imageNoticeHtml(noticeImageUrl(origin, period.image)) : noticeHtml(period, settings, qrSvg);
+// 팝업 내용 — 그 브랜드 이미지를 올린 휴무면 그 이미지, 아니면 그 브랜드의 기본 안내(문구 설정). qrSvg 는 기본 안내일 때만 쓴다.
+export function popupHtml(period: LeavePeriod, brand: NoticeBrand, settings: LeaveNoticeSettings, qrSvg: string, origin: string) {
+  const image = period.images[brand];
+  return image ? imageNoticeHtml(noticeImageUrl(origin, image)) : noticeHtml(period, settings, qrSvg, brand);
+}
+
+// 이미지 하나를 바꾼 기간 사본 — 지워진 이미지는 기본 안내로 보이게 할 때
+export function withBrandImage(period: LeavePeriod, brand: NoticeBrand, image: string): LeavePeriod {
+  return { ...period, images: { ...period.images, [brand]: image } };
 }

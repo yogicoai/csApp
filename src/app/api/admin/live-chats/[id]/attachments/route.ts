@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/adminAuth";
+import { shareOrigin } from "@/lib/appUrl";
 import { adminView, appendMessage, findChatById } from "@/lib/liveChat";
 import { discardChatImage, publicOrigin, readChatImage, saveChatImage } from "@/lib/liveChatImages";
 import { isKakaoConfigured, KakaoSendError, replyImageByKakao } from "@/lib/kakaoTalk";
@@ -13,7 +14,7 @@ export const maxDuration = 60;
 
 // 상담원이 사진 한 장을 보낸다(multipart: file). 여러 장은 화면이 한 장씩 차례로 부른다.
 //  사진은 이 서버에 보관하고 대화에 "[사진] /api/live-chat-images/<토큰>" 으로 남긴다(어드민·셀프가이드 고객 화면이 이 주소로 본다).
-//  카카오 상담톡: 파일을 톡브릿지 첨부 발신으로 · 네이버 톡톡: 톡톡 서버가 이 서버의 사진 주소에서 받아 가게 · 셀프가이드: 대화에 남기면 끝.
+//  카카오 상담톡: 파일을 톡브릿지 첨부 발신으로 · 네이버 톡톡: 톡톡 서버가 이 서버의 사진 주소에서 받아 가게(이 PC 에서 보내도 앱 서버 주소) · 셀프가이드: 대화에 남기면 끝.
 //  메신저로 못 보낸 사진도 대화에 '못 보냄'으로 남겨 함께 돌려준다(글 답변과 같은 규칙).
 export async function POST(request: Request, context: RouteContext) {
   const denied = await requireAdmin();
@@ -45,7 +46,7 @@ export async function POST(request: Request, context: RouteContext) {
     if (via === TALK_VIA || via === KAKAO_VIA) {
       const sent =
         via === TALK_VIA
-          ? await replyImageByTalk(chat, saved.text, `${publicOrigin(request)}${saved.path}`)
+          ? await replyImageByTalk(chat, saved.text, `${shareOrigin(publicOrigin(request))}${saved.path}`)
           : await replyImageByKakao(chat, saved.text, image);
       if (!sent) return NextResponse.json({ error: "상담을 찾을 수 없습니다." }, { status: 404 });
       if (!sent.ok) return NextResponse.json({ error: sent.error, message: sent.message }, { status: 502 });

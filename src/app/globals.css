@@ -9644,11 +9644,6 @@ button.bd-image {
   color: #4b5a68;
 }
 
-.ln-state.is-off {
-  background: #fff1ec;
-  color: #c2410c;
-}
-
 .ln-period .ln-period-tags {
   display: flex;
   flex-wrap: wrap;
@@ -9668,25 +9663,6 @@ button.bd-image {
 .ln-tag.is-warn {
   background: #fff1ec;
   color: #c2410c;
-}
-
-.ln-switch {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  border-left: 1px solid var(--line);
-  padding: 0 12px;
-  color: #4b5a68;
-  font-size: 11.5px;
-  font-weight: 700;
-}
-
-.ln-switch input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--primary);
 }
 
 .ln-preview-wrap {
@@ -9710,6 +9686,50 @@ button.bd-image {
 }
 
 /* 팝업 방식 — 기본 안내(문구로 자동) / 이미지 직접 등록(올린 그림 한 장) */
+/* 홈페이지 브랜드 탭(요기보·샐리필) — 팝업 방식·미리보기·내려받기·문구 수정이 고른 브랜드 것 */
+.ln-brand-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.ln-brand-row > span {
+  color: #3a4754;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ln-brand-tabs {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #f1f5f8;
+  padding: 3px;
+  gap: 3px;
+}
+
+.ln-brand-tabs button {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  padding: 7px 18px;
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.ln-brand-tabs button[aria-selected="true"] {
+  background: #ffffff;
+  color: var(--primary-dark);
+  box-shadow: 0 1px 3px rgba(15, 23, 32, 0.12);
+}
+
+.ln-brand-tabs button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .ln-kind-box {
   display: grid;
   gap: 10px;
@@ -9983,6 +10003,13 @@ button.bd-image {
   padding: 14px;
 }
 
+.ln-form-title {
+  margin: 0;
+  color: var(--primary-dark);
+  font-size: 14px;
+  font-weight: 800;
+}
+
 .ln-form label,
 .ln-notes {
   display: grid;
@@ -10065,6 +10092,17 @@ button.bd-image {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.ln-code + .ln-code {
+  margin-top: 6px;
+}
+
+.ln-code b {
+  flex: none;
+  width: 44px;
+  color: #3a4754;
+  font-size: 12.5px;
 }
 
 .ln-code code {
