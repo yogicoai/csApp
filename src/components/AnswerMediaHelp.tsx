@@ -86,17 +86,43 @@ export function AnswerMediaHelp() {
           body: () => (
             <>
               <article className="help-popup-example">
-                <small>같은 영상을 다른 답변에도 쓰기</small>
-                <b>리필비즈 보충 영상을 FAQ와 제품 맞춤 안내에 함께 넣기</b>
-                <p>{"1. 여기에 영상을 한 번 올리고 이름을 붙여요.\n2. FAQ 답변에서 [보관함에서 고르기]로 넣고 저장해요.\n3. 제품 맞춤 안내에서도 똑같이 골라 넣어요. 다시 올릴 필요가 없어요."}</p>
+                <small>예제 1 · 처음부터 끝까지 따라 하기</small>
+                <b>비즈 보충 영상을 FAQ와 제품 맞춤 안내에 함께 넣기</b>
+                <p>
+                  {
+                    "1. [영상 올리기]를 누르고 휴대폰으로 찍은 MP4 파일을 골라요.\n2. 목록에 뜨면 [이름]을 눌러 ‘비즈 보충 방법 - 맥스’로 바꿔요.\n3. FAQ 관리에서 ‘리필 비즈 쉽게 충전하는 방법’ 답변을 열고, 영상이 들어갈 자리를 한 번 눌러 커서를 둬요.\n4. [보관함에서 고르기] → ‘비즈’로 찾기 → 체크 → [1개 넣기] → 저장.\n5. 제품 맞춤 안내의 비즈 보충 안내에서도 4번을 똑같이 해요.\n· 이 화면으로 돌아오면 영상 아래에 쓰는 곳 두 개가 보여요."
+                  }
+                </p>
               </article>
               <article className="help-popup-example">
-                <small>답변 글 안에 넣은 모양</small>
-                <b>글 → 영상 → 글 순서로 보여 주기</b>
-                <p>{"지퍼를 열고 비즈를 넣어 주세요.\n영상: https://…/api/answer-videos/…\n다 넣은 뒤 안쪽 지퍼부터 닫아요."}</p>
+                <small>예제 2 · 찾기 쉬운 이름 붙이기</small>
+                <b>‘무엇 - 어떤 제품’ 순서로 적기</b>
+                <dl>
+                  <dt>좋아요</dt>
+                  <dd>
+                    <span>비즈 보충 방법 - 맥스</span>
+                    <span>커버 지퍼 위치 - 서포트</span>
+                    <span>휴무 팝업 - 2027 설날 요기보</span>
+                  </dd>
+                  <dt>찾기 어려워요</dt>
+                  <dd>
+                    <span>IMG_2041</span>
+                    <span>최종_수정2</span>
+                  </dd>
+                </dl>
               </article>
               <article className="help-popup-example">
-                <small>필요 없는 파일 정리하기</small>
+                <small>예제 3 · 글 사이에 사진과 영상 넣기</small>
+                <b>답변 칸에는 이렇게 적혀요</b>
+                <p>
+                  {
+                    "① 이너 지퍼는 비즈 주입구만큼만 열어 주세요.\n사진: https://…/api/faq-images/…\n② 비즈를 조금씩 넣으며 조절해 주세요.\n영상: https://…/api/answer-videos/…\n③ 다 넣었으면 지퍼를 닫아 주세요."
+                  }
+                </p>
+                <p className="help-popup-tip">고객에게는 주소 대신 그 자리에 사진과 영상이 보여요. 줄을 통째로 옮기면 위치가 바뀌고, 지우면 빠져요.</p>
+              </article>
+              <article className="help-popup-example">
+                <small>예제 4 · 필요 없는 파일 정리하기</small>
                 <b>안 쓰는 것만 골라 지우기</b>
                 <p>
                   {

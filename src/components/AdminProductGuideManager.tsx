@@ -4,7 +4,7 @@ import { ImagePlus, Loader2, PackageSearch, Pencil, Plus, Trash2 } from "lucide-
 import { useRef, useState } from "react";
 import { AnswerMediaPicker, mediaLine } from "@/components/AnswerMediaPicker";
 import { AnswerVideoButton, useAnswerVideoUpload } from "@/components/AnswerVideoUpload";
-import { type GuideExample, ProductGuideHelp } from "@/components/ProductGuideHelp";
+import { ProductGuideHelp } from "@/components/ProductGuideHelp";
 import { RichAnswer } from "@/components/RichAnswer";
 import { uploadAnswerImage } from "@/lib/answerImageUpload";
 import { imageFilesOf } from "@/lib/imagePrep";
@@ -18,6 +18,7 @@ import {
   productGrade,
   writtenGrade,
 } from "@/lib/productGrade";
+import type { GuideExample } from "@/lib/productGuideExamples";
 
 export type GuideRow = {
   id: string;
@@ -122,7 +123,7 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
     const writing = form.id || form.title.trim() || form.keywords.trim() || form.answer.trim();
     if (writing && !window.confirm("지금 쓰던 내용을 지우고 예제로 채울까요?")) return false;
     setForm({ ...EMPTY, ...example, active: false });
-    setMessage("예제를 채웠어요. ○○를 실제 내용으로 바꾸고, ‘고객 화면에 보이기’를 켠 뒤 저장해 주세요.");
+    setMessage("예제를 채웠어요. ○○를 실제 상품 주소로 바꾸고 내용을 확인한 뒤, ‘고객 화면에 보이기’를 켜고 저장해 주세요.");
     return true;
   }
 

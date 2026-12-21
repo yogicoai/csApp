@@ -2,40 +2,8 @@
 
 import { PackageSearch } from "lucide-react";
 import { HelpPopup } from "@/components/HelpPopup";
-import { GUIDE_GRADE_LABEL, type GuideGrade, periodLabel } from "@/lib/productGrade";
-
-export type GuideExample = { title: string; keywords: string; grade: GuideGrade; minMonths: string; maxMonths: string; answer: string };
-
-// ○○ 는 CS 가 실제 상품 이름·주소로 바꿀 자리 — 채워 넣을 때 '고객 화면에 보이기'는 꺼 둔다.
-const EXAMPLES: (GuideExample & { when: string })[] = [
-  {
-    when: "산 지 오래된 고객에게 충전재 보충 권하기",
-    title: "맥스 스탠다드 — 리필비즈 보충 안내",
-    keywords: "맥스, Max",
-    grade: "스탠다드",
-    minMonths: "24",
-    maxMonths: "",
-    answer: "구매하신 지 2년이 지나 충전재가 꺼졌을 수 있어요.\n\n맞는 리필비즈: ○○\n넣는 양: ○○\n보충 방법: ○○\n상품 보기: https://○○",
-  },
-  {
-    when: "등급과 상관없이 맞는 커버 알려 주기",
-    title: "맥스 — 맞는 커버 고르는 법",
-    keywords: "맥스, Max",
-    grade: "",
-    minMonths: "",
-    maxMonths: "",
-    answer: "맥스에는 맥스용 커버가 맞아요.\n\n추천 커버: ○○\n세탁 방법: ○○\n상품 보기: https://○○",
-  },
-  {
-    when: "산 지 얼마 안 된 고객에게만 보여 주기",
-    title: "맥스 — 보증 기간 안내",
-    keywords: "맥스, Max",
-    grade: "",
-    minMonths: "",
-    maxMonths: "12",
-    answer: "구매하신 지 1년이 안 된 제품이에요.\n\n보증 내용: ○○\n신청 방법: ○○",
-  },
-];
+import { GUIDE_GRADE_LABEL, periodLabel } from "@/lib/productGrade";
+import { GUIDE_EXAMPLES, type GuideExample } from "@/lib/productGuideExamples";
 
 export function ProductGuideHelp({ onUse }: { onUse: (example: GuideExample) => boolean }) {
   return (
@@ -98,7 +66,7 @@ export function ProductGuideHelp({ onUse }: { onUse: (example: GuideExample) => 
                 </li>
                 <li>
                   <b>상품명에서 찾을 낱말</b> — 상품명·옵션에 하나라도 들어 있으면 보여요. 한글·영문 이름을 함께 넣어 주세요. 짧은 낱말은 다른
-                  제품에도 걸려요(‘메이트’는 ‘롤 메이트’에도 걸림).
+                  제품에도 걸려요(‘맥스’는 ‘롤 맥스’·‘더블맥스’에도 걸림). 한 제품에만 보일 글이면 저장 뒤 비슷한 이름도 미리 맞춰 보세요.
                 </li>
                 <li>
                   <b>등급</b> — 고르면 그 등급에만 보여요. 스퀴지보·메이트·커버처럼 등급이 없는 제품은 ‘{GUIDE_GRADE_LABEL[""]}’으로 두세요.
@@ -127,19 +95,42 @@ export function ProductGuideHelp({ onUse }: { onUse: (example: GuideExample) => 
           body: (close) => (
             <>
               <p>
-                비슷한 예제를 골라 채운 뒤 <b>○○</b>를 실제 내용으로 바꿔 주세요. 예제는 ‘고객 화면에 보이기’가 꺼진 채로 채워지고, 저장하기 전에는
+                내용은 지금 FAQ에 있는 안내를 바탕으로 썼어요. 비슷한 예제를 골라 채운 뒤 <b>○○</b>를 실제 상품 주소로 바꾸고, 내용이 맞는지 한 번
+                읽어 주세요. 예제는 ‘고객 화면에 보이기’가 꺼진 채로 채워지고, 저장하기 전에는
                 등록되지 않아요.
               </p>
-              {EXAMPLES.map(({ when, ...example }) => (
-                <article className="help-popup-example" key={example.title}>
-                  <small>{when}</small>
-                  <b>{example.title}</b>
-                  <span>
-                    낱말: {example.keywords} · 등급: {GUIDE_GRADE_LABEL[example.grade]} · 기간:{" "}
-                    {periodLabel({ keywords: [], minMonths: Number(example.minMonths) || 0, maxMonths: Number(example.maxMonths) || 0 }) || "상관없음"}
-                  </span>
-                  <p>{example.answer}</p>
-                  <button type="button" onClick={() => onUse(example) && close()}>
+              {GUIDE_EXAMPLES.map(({ when, form, shown, hidden, tip }, index) => (
+                <article className="help-popup-example" key={form.title}>
+                  <small>
+                    예제 {index + 1} · {when}
+                  </small>
+                  <b>{form.title}</b>
+                  <dl>
+                    <dt>낱말</dt>
+                    <dd>{form.keywords}</dd>
+                    <dt>등급</dt>
+                    <dd>{GUIDE_GRADE_LABEL[form.grade]}</dd>
+                    <dt>기간</dt>
+                    <dd>{periodLabel({ keywords: [], minMonths: Number(form.minMonths) || 0, maxMonths: Number(form.maxMonths) || 0 }) || "상관없음(비움)"}</dd>
+                    <dt>보이는 고객</dt>
+                    <dd>
+                      {shown.map((text) => (
+                        <span key={text}>{text}</span>
+                      ))}
+                    </dd>
+                    <dt>안 보이는 고객</dt>
+                    <dd>
+                      {hidden.map((text) => (
+                        <span key={text}>{text}</span>
+                      ))}
+                    </dd>
+                  </dl>
+                  <details open={index === 0}>
+                    <summary>안내 글 보기</summary>
+                    <p>{form.answer}</p>
+                  </details>
+                  <p className="help-popup-tip">{tip}</p>
+                  <button type="button" onClick={() => onUse(form) && close()}>
                     이 예제로 채우기
                   </button>
                 </article>

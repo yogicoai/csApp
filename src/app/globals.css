@@ -12095,3 +12095,9 @@ button.bd-image {
 .media-picker-foot span { color: var(--muted); font-size: 13px; }
 .media-picker-foot button { height: 40px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--primary-dark); color: #fff; font-weight: 700; cursor: pointer; }
 .media-picker-foot button:disabled { opacity: .5; cursor: default; }
+.help-popup-example dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 13px; }
+.help-popup-example dt { color: var(--muted); }
+.help-popup-example dd { display: grid; margin: 0; }
+.help-popup-example summary { cursor: pointer; color: var(--primary-dark); font-size: 13px; font-weight: 700; }
+.help-popup-example details p { margin-top: 8px; padding: 12px; border-radius: 8px; background: #f6f8fa; font-size: 13.5px; }
+.help-popup-example .help-popup-tip { color: var(--muted); font-size: 13px; }
