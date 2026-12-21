@@ -3,6 +3,7 @@
 import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { answerImageSrc, FAQ_IMAGE_LABEL } from "@/lib/answerImages";
+import { ANSWER_VIDEO_LABEL, answerVideoSrc, youtubeEmbedUrl } from "@/lib/answerVideos";
 
 type RichAnswerProps = {
   text: string;
@@ -14,32 +15,13 @@ type AnswerPart =
   | { type: "text"; text: string }
   | { type: "link"; label: string; url: string }
   | { type: "image"; src: string; caption: string }
+  | { type: "video"; src: string; caption: string }
   | { type: "youtube"; label: string; url: string; embedUrl: string };
 
 const urlPattern = /(https?:\/\/[^\s]+)/g;
 
 function cleanUrl(url: string) {
   return url.replace(/[),.。]+$/g, "");
-}
-
-function youtubeEmbedUrl(url: string) {
-  try {
-    const parsed = new URL(url);
-
-    if (parsed.hostname.includes("youtu.be")) {
-      const id = parsed.pathname.replace("/", "");
-      return id ? `https://www.youtube.com/embed/${id}` : "";
-    }
-
-    if (parsed.hostname.includes("youtube.com")) {
-      const id = parsed.searchParams.get("v");
-      return id ? `https://www.youtube.com/embed/${id}` : "";
-    }
-  } catch {
-    return "";
-  }
-
-  return "";
 }
 
 function labelForUrl(line: string, url: string) {
@@ -65,6 +47,12 @@ function labelForUrl(line: string, url: string) {
 function imageCaption(line: string) {
   const caption = line.match(/[*\-\s]*([^:：\n]+?)(?:\s*[:：]\s*)https?:\/\//)?.[1]?.trim() ?? "";
   return caption === FAQ_IMAGE_LABEL || caption === "이미지" || caption === "사진 보기" ? "" : caption;
+}
+
+// 영상 줄의 이름표 — '영상'·'동영상' 같은 뜻 없는 이름표는 캡션으로 쓰지 않는다.
+function videoCaption(line: string) {
+  const caption = line.match(/[*\-\s]*([^:：\n]+?)(?:\s*[:：]\s*)https?:\/\//)?.[1]?.trim() ?? "";
+  return caption === ANSWER_VIDEO_LABEL || caption === "동영상" || caption === "영상 보기" ? "" : caption;
 }
 
 function isSupportChannelLink(line: string, url: string, label: string) {
@@ -110,6 +98,13 @@ function parseAnswer(text: string, streaming = false): AnswerPart[] {
         continue;
       }
 
+      const videoSrc = answerVideoSrc(url);
+
+      if (videoSrc) {
+        if (!unfinished) parts.push({ type: "video", src: videoSrc, caption: videoCaption(line) });
+        continue;
+      }
+
       const embedUrl = youtubeEmbedUrl(url);
       const label = labelForUrl(line, url);
 
@@ -140,6 +135,16 @@ export function RichAnswer({ text, streaming = false }: RichAnswerProps) {
 
         if (part.type === "image") {
           return <AnswerImage key={`${part.type}-${index}-${part.src}`} src={part.src} caption={part.caption} />;
+        }
+
+        if (part.type === "video") {
+          // 관리 화면에서 올린 영상 — 주소가 드롭박스 임시 재생 주소로 넘겨 준다. 처음에는 길이·첫 화면 정보만 받는다.
+          return (
+            <figure className="answer-video" key={`${part.type}-${index}-${part.src}`}>
+              <video src={part.src} controls playsInline preload="metadata" aria-label={part.caption || "안내 영상"} />
+              {part.caption && <figcaption>{part.caption}</figcaption>}
+            </figure>
+          );
         }
 
         if (part.type === "youtube") {

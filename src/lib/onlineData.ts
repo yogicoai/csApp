@@ -69,6 +69,13 @@ export async function searchOtherChannelOrdersByPhone(phone: string, from: strin
   return fetchOtherChannelOrders(new URLSearchParams({ phone, start: from, end: to }));
 }
 
+// 이름 + 연락처 + 주문일 범위(셀프가이드 '내 제품 찾기') — onlineData 가 이름(가려진 글자는 아무 글자로)과
+// 번호(사본이 가려져 있으면 끝 4자리)를 둘 다 맞춰 본다. 기간은 한 번에 92일까지(넘으면 onlineData 가 줄인다).
+// 돌려받는 주문자 이름은 가려져 있다(홍**).
+export async function searchOtherChannelOrdersByNameAndPhone(name: string, phone: string, from: string, to: string) {
+  return fetchOtherChannelOrders(new URLSearchParams({ name, phone, start: from, end: to }));
+}
+
 async function fetchOtherChannelOrders(params: URLSearchParams) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);

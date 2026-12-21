@@ -20,6 +20,7 @@ import {
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DeliveryInquiry } from "@/components/DeliveryInquiry";
+import { MyProductGuide } from "@/components/MyProductGuide";
 import {
   LiveChatButton,
   LiveChatPanel,
@@ -669,6 +670,8 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
               </form>
               {renderAiAnswer("ai-start")}
             </div>
+
+            <MyProductGuide />
 
             <div className="browse-block">
               <div className="step-title compact-title">

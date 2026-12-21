@@ -808,6 +808,27 @@ button {
   line-height: 1.5;
 }
 
+/* 답변 속 영상(관리 화면 [동영상 넣기]로 올린 것 — 드롭박스 원본을 임시 주소로 재생) */
+.answer-video {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.answer-video video {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 12px;
+  background: #000000;
+}
+
+.answer-video figcaption {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .source-list {
   display: grid;
   gap: 7px;
@@ -1219,6 +1240,18 @@ button {
 .faq-answer-images button:disabled {
   color: var(--muted);
   cursor: default;
+}
+
+/* [사진 넣기]·[동영상 넣기] 한 줄 */
+.faq-answer-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.faq-answer-preview .answer-video video {
+  max-height: 320px;
 }
 
 .faq-answer-preview {
@@ -11607,6 +11640,86 @@ button.bd-image {
   .mt-add {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* ── 셀프가이드: 내 제품 맞춤 안내 ── */
+.my-product { margin: 4px 0 18px; border: 1px solid var(--line, #e3e8ee); border-radius: 14px; background: #fff; overflow: hidden; }
+.my-product-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 16px; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; }
+.my-product-toggle > svg:first-child { color: var(--primary, #1f6feb); flex: none; }
+.my-product-toggle span { display: grid; gap: 2px; flex: 1; }
+.my-product-toggle b { font-size: 15px; }
+.my-product-toggle small { color: var(--muted, #6b7785); font-size: 12.5px; }
+.my-product-chevron { transition: transform .15s ease; color: var(--muted, #6b7785); }
+.my-product-chevron.open { transform: rotate(180deg); }
+.my-product-body { padding: 0 16px 16px; display: grid; gap: 14px; }
+.my-product-form { display: grid; gap: 10px; }
+.my-product-form label { display: grid; gap: 4px; font-size: 13px; color: #3a4754; }
+.my-product-form input { height: 42px; padding: 0 12px; border: 1px solid var(--line, #d5dce4); border-radius: 10px; font-size: 15px; }
+.my-product-form button { height: 44px; border: 0; border-radius: 10px; background: var(--primary, #1f6feb); color: #fff; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+.my-product-form button:disabled { opacity: .5; cursor: default; }
+.my-product-note { display: flex; gap: 5px; margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--muted, #6b7785); }
+.my-product-note svg { margin-top: 3px; flex: none; }
+.my-product-error { display: flex; gap: 6px; margin: 0; padding: 10px 12px; border-radius: 10px; background: #fff4f2; color: #b4321f; font-size: 13.5px; line-height: 1.5; }
+.my-product-error svg { flex: none; margin-top: 2px; }
+.my-product-result { display: grid; gap: 12px; }
+.my-product-result h3 { margin: 0; font-size: 14.5px; }
+.my-product-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.my-product-list li { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: #f6f8fa; font-size: 13.5px; }
+.my-product-list span { color: #3a4754; font-size: 12.5px; }
+.my-product-list small { color: var(--muted, #6b7785); font-size: 12px; }
+.my-product-guide { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line, #e3e8ee); border-radius: 12px; }
+.my-product-for { margin: -4px 0 0; font-size: 12px; color: var(--muted, #6b7785); }
+.my-product-empty { margin: 0; font-size: 13.5px; color: #3a4754; }
+
+/* ── 관리자: 제품 맞춤 안내 ── */
+.faq-form .period-field { display: grid; gap: 6px; color: var(--muted); font-size: 14px; font-weight: 700; }
+.faq-form .period-row { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.faq-form .period-row label { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.faq-form .period-row input { width: 88px; }
+.product-guide-test { display: grid; gap: 6px; margin-bottom: 14px; font-size: 13px; }
+.product-guide-test input { height: 38px; padding: 0 10px; border: 1px solid var(--line, #d5dce4); border-radius: 8px; }
+.product-guide-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.product-guide-list li { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line, #e3e8ee); border-radius: 10px; }
+.product-guide-list li.inactive { opacity: .55; }
+.product-guide-list li > div { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.product-guide-list small { color: var(--muted, #6b7785); font-size: 12px; }
+.product-guide-list button { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border: 1px solid var(--line, #d5dce4); border-radius: 8px; background: #fff; cursor: pointer; font-size: 12.5px; }
+.faq-form .checkbox-row { display: flex !important; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
+.faq-form .checkbox-row input { width: 18px; height: 18px; flex: none; margin: 0; }
+.my-product-grade { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #e8f6f9; color: #0b7285; font-size: 11.5px; font-style: normal; font-weight: 700; vertical-align: 1px; }
+.my-product-cert { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: #ebf7ee; color: #2b8a3e; font-size: 11.5px; font-style: normal; font-weight: 700; vertical-align: 1px; }
+.my-product-partial { display: flex; gap: 5px; margin: -4px 0 0; font-size: 12px; line-height: 1.5; color: #8a5a00; }
+.my-product-partial svg { flex: none; margin-top: 3px; }
+
+/* ── 관리자: 사진·영상 관리 ── */
+.answer-media { display: grid; gap: 16px; }
+.answer-media-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.answer-media-toolbar p { margin: 0; margin-right: auto; color: var(--muted, #6b7785); font-size: 13.5px; }
+.answer-media-toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.answer-media-toolbar label input { width: 16px; height: 16px; margin: 0; }
+.answer-media-toolbar button,
+.answer-media-actions button { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border: 1px solid var(--line, #d5dce4); border-radius: 8px; background: #fff; color: var(--foreground); cursor: pointer; font-size: 12.5px; white-space: nowrap; }
+.answer-media-toolbar button:disabled,
+.answer-media-actions button:disabled { color: var(--muted, #6b7785); cursor: default; opacity: .6; }
+.answer-media-message { margin: 0; overflow-wrap: anywhere; }
+.answer-media-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.answer-media-list li { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line, #e3e8ee); border-radius: 10px; }
+.answer-media-list li.unused { background: #fbfcfd; }
+.answer-media-thumb { display: grid; place-items: center; width: 160px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; background: #f0f3f6; }
+.answer-media-thumb a { display: block; width: 100%; height: 100%; }
+.answer-media-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.answer-media-thumb video { display: block; width: 100%; height: 100%; background: #000; }
+.answer-media-info { display: grid; gap: 4px; min-width: 0; }
+.answer-media-info b { font-size: 14px; overflow-wrap: anywhere; }
+.answer-media-info small { color: var(--muted, #6b7785); font-size: 12px; }
+.answer-media-uses { display: flex; flex-wrap: wrap; gap: 4px; }
+.answer-media-uses span { padding: 2px 8px; border-radius: 999px; background: #e8f6f9; color: #0b7285; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.answer-media-uses span.archived { background: #f1f3f5; color: var(--muted, #6b7785); }
+.answer-media-uses span.none { background: #fff4e6; color: #a05a00; }
+.answer-media-actions { display: flex; gap: 6px; }
+@media (max-width: 720px) {
+  .answer-media-list li { grid-template-columns: 1fr; }
+  .answer-media-thumb { width: 100%; }
 }
 
 /* ── 카카오 상담톡 사용량 · 홈페이지 카톡 버튼 연결(KakaoUsagePanel) ── */

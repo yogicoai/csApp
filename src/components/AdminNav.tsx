@@ -1,11 +1,13 @@
 "use client";
 
 import {
+  PackageSearch,
   BarChart3,
   BellRing,
   BookOpen,
   CalendarDays,
   ClipboardList,
+  Images,
   MessagesSquare,
   Mic,
   PanelLeftClose,
@@ -60,6 +62,8 @@ const MENU = [
   { href: "/admin/customers", label: "고객 조회", icon: UserSearch },
   { href: "/admin/black-consumers", label: "블랙컨슈머", icon: ShieldAlert },
   { href: "/admin/faqs", label: "FAQ 관리", icon: Pencil },
+  { href: "/admin/product-guides", label: "제품 맞춤 안내", icon: PackageSearch },
+  { href: "/admin/answer-media", label: "사진·영상", icon: Images },
   { href: "/admin/leave", label: "연차 관리", icon: CalendarDays },
   {
     href: "/admin/guide",

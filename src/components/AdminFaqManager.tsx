@@ -3,8 +3,10 @@
 import { Bot, ChevronDown, ImagePlus, Loader2, Pencil, Plus, Search, Send, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnswerVideoButton, isVideoFile, useAnswerVideoUpload } from "@/components/AnswerVideoUpload";
 import { RichAnswer } from "@/components/RichAnswer";
 import { countAnswerImages } from "@/lib/answerImages";
+import { countAnswerVideos } from "@/lib/answerVideos";
 import { imageFileName, imageFilesOf, prepareImage } from "@/lib/imagePrep";
 import type { ClaimItem } from "@/lib/repositories/claimRepository";
 import type { FaqItem } from "@/lib/sample-data";
@@ -60,12 +62,14 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
   const [newSubcategory, setNewSubcategory] = useState(false);
   const isEditing = Boolean(form.id);
   const isClaimEditing = form.source === "claim";
+  const saveLabel = isClaimEditing ? "클레임 저장" : isEditing ? "수정 저장" : "FAQ 추가";
   const answerRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   // 답변 칸에서 마지막으로 커서가 있던 자리 — [사진 넣기] 버튼을 누르면 칸에서 포커스가 빠지므로 따로 기억한다.
   const caretRef = useRef<number | null>(null);
   const [imageUploading, setImageUploading] = useState(0);
   const answerImageCount = countAnswerImages(form.answer);
+  const answerVideoCount = countAnswerVideos(form.answer);
 
   // 답변에 사진 넣기 — 줄여서 올리고, 돌려받은 '사진: 주소' 줄을 커서 자리(없으면 맨 끝)에 한 줄로 끼워 넣는다.
   async function addAnswerImages(files: File[]) {
@@ -89,21 +93,30 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
       setImageUploading((count) => Math.max(0, count - 1));
     }
     setImageUploading(0);
-    if (lines.length) {
-      const caret = caretRef.current;
-      setForm((current) => {
-        const at = caret === null ? current.answer.length : Math.min(caret, current.answer.length);
-        const before = current.answer.slice(0, at);
-        const after = current.answer.slice(at);
-        const block = lines.join("\n");
-        const head = before && !before.endsWith("\n") ? "\n" : "";
-        const tail = after && !after.startsWith("\n") ? "\n" : "";
-        return { ...current, answer: `${before}${head}${block}${tail}${after}` };
-      });
-    }
+    if (lines.length) insertAnswerLines(lines);
     if (problem) setMessage(problem);
-    else if (lines.length) setMessage(`사진 ${lines.length}장을 답변에 넣었어요. [${isClaimEditing ? "클레임 저장" : isEditing ? "수정 저장" : "FAQ 추가"}]를 눌러야 고객 화면에 보여요.`);
+    else if (lines.length) setMessage(`사진 ${lines.length}장을 답변에 넣었어요. [${saveLabel}]를 눌러야 고객 화면에 보여요.`);
   }
+
+  // 답변 칸 커서 자리(없으면 맨 끝)에 줄들을 한 덩어리로 끼워 넣는다.
+  function insertAnswerLines(lines: string[]) {
+    const caret = caretRef.current;
+    setForm((current) => {
+      const at = caret === null ? current.answer.length : Math.min(caret, current.answer.length);
+      const before = current.answer.slice(0, at);
+      const after = current.answer.slice(at);
+      const block = lines.join("\n");
+      const head = before && !before.endsWith("\n") ? "\n" : "";
+      const tail = after && !after.startsWith("\n") ? "\n" : "";
+      return { ...current, answer: `${before}${head}${block}${tail}${after}` };
+    });
+  }
+
+  // 답변에 영상 넣기 — 드롭박스 '셀프가이드 영상' 폴더에 올리고 '영상: 주소' 줄을 커서 자리에 넣는다.
+  const answerVideo = useAnswerVideoUpload((line) => {
+    insertAnswerLines([line]);
+    setMessage(`영상을 답변에 넣었어요. [${saveLabel}]를 눌러야 고객 화면에 보여요.`);
+  }, setMessage);
 
   // 답변 칸에 붙여넣은 사진(화면 캡처) — 글이 함께 복사된 경우는 글로 붙여 넣는다.
   function onAnswerPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
@@ -114,6 +127,12 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
   }
 
   function onAnswerDrop(event: React.DragEvent<HTMLTextAreaElement>) {
+    const video = Array.from(event.dataTransfer.files).find(isVideoFile);
+    if (video) {
+      event.preventDefault();
+      void answerVideo.upload(video);
+      return;
+    }
     const files = imageFilesOf(event.dataTransfer.files);
     if (!files.length) return;
     event.preventDefault();
@@ -686,18 +705,30 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
                 event.target.value = "";
               }}
             />
-            <button type="button" disabled={imageUploading > 0} onClick={() => imageInputRef.current?.click()}>
-              {imageUploading > 0 ? <Loader2 size={15} className="spin-icon" /> : <ImagePlus size={15} />}
-              {imageUploading > 0 ? `사진 올리는 중… (${imageUploading}장)` : "사진 넣기"}
-            </button>
+            <div className="faq-answer-buttons">
+              <button type="button" disabled={imageUploading > 0} onClick={() => imageInputRef.current?.click()}>
+                {imageUploading > 0 ? <Loader2 size={15} className="spin-icon" /> : <ImagePlus size={15} />}
+                {imageUploading > 0 ? `사진 올리는 중… (${imageUploading}장)` : "사진 넣기"}
+              </button>
+              <AnswerVideoButton progress={answerVideo.progress} onPick={(file) => void answerVideo.upload(file)} />
+            </div>
             <span className="form-help">
               화면 캡처를 답변 칸에 붙여넣거나 사진 파일을 끌어다 놓아도 돼요. 커서 자리에 <strong>사진: 주소</strong> 한 줄이 들어가고,
               고객 화면에는 그 자리에 사진이 보여요. 그 줄을 지우면 사진도 빠져요. 주소·전화번호 같은 개인정보는 가리고 올려 주세요.
             </span>
+            <span className="form-help faq-answer-video-help">
+              동영상은 [동영상 넣기]로 MP4·MOV(150MB까지)를 올리면 드롭박스 ‘셀프가이드 영상’ 폴더에 저장되고 <strong>영상: 주소</strong> 줄이
+              들어가요. 더 긴 영상은 유튜브에 <strong>일부 공개</strong>로 올리고(비공개는 고객에게 안 보여요) 주소를 한 줄로 넣어 주세요. 공유 버튼
+              주소·Shorts 주소도 돼요.
+            </span>
           </div>
-          {answerImageCount > 0 && (
+          {(answerImageCount > 0 || answerVideoCount > 0) && (
             <div className="faq-answer-preview" aria-label="고객 화면 미리 보기">
-              <span>고객 화면 미리 보기 · 사진 {answerImageCount}장</span>
+              <span>
+                고객 화면 미리 보기
+                {answerImageCount > 0 && ` · 사진 ${answerImageCount}장`}
+                {answerVideoCount > 0 && ` · 영상 ${answerVideoCount}개`}
+              </span>
               <RichAnswer text={form.answer} />
             </div>
           )}
