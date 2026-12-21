@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getClientIp, isRequestBlocked } from "@/lib/ipBlock";
+import { getClientIp } from "@/lib/ipBlock";
 import { isPhoneDigits, phoneDigits } from "@/lib/phone";
 import { isLookupLocked, lookupPurchases, recordLookupFailure } from "@/lib/purchaseLookup";
 
@@ -19,7 +19,6 @@ const PARTIAL = "지금 일부 구매 내역을 불러오지 못했어요. 잠�
 const LOCKED = "여러 번 맞지 않아 잠시 조회를 막았어요. 1시간 뒤에 다시 해 주세요.";
 
 export async function POST(request: Request) {
-  if (isRequestBlocked(request)) return NextResponse.json({ error: "조회할 수 없어요." }, { status: 403 });
   const parsed = schema.safeParse(await request.json().catch(() => null));
   const digits = parsed.success ? phoneDigits(parsed.data.phone) : "";
   if (!parsed.success || !/^01\d{8,9}$/.test(digits) || !isPhoneDigits(digits)) {
