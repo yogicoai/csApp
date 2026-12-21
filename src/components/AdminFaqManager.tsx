@@ -3,11 +3,13 @@
 import { Bot, ChevronDown, ImagePlus, Loader2, Pencil, Plus, Search, Send, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnswerMediaPicker, mediaLine } from "@/components/AnswerMediaPicker";
 import { AnswerVideoButton, isVideoFile, useAnswerVideoUpload } from "@/components/AnswerVideoUpload";
 import { RichAnswer } from "@/components/RichAnswer";
 import { countAnswerImages } from "@/lib/answerImages";
 import { countAnswerVideos } from "@/lib/answerVideos";
-import { imageFileName, imageFilesOf, prepareImage } from "@/lib/imagePrep";
+import { uploadAnswerImage } from "@/lib/answerImageUpload";
+import { imageFilesOf } from "@/lib/imagePrep";
 import type { ClaimItem } from "@/lib/repositories/claimRepository";
 import type { FaqItem } from "@/lib/sample-data";
 
@@ -80,13 +82,7 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
     let problem = "";
     for (const file of files) {
       try {
-        const blob = await prepareImage(file);
-        const body = new FormData();
-        body.append("file", blob, imageFileName(blob));
-        const response = await fetch("/api/admin/faq-images", { method: "POST", body });
-        const data = (await response.json().catch(() => null)) as { line?: string; error?: string } | null;
-        if (!response.ok || !data?.line) throw new Error(data?.error || "사진을 올리지 못했어요.");
-        lines.push(data.line);
+        lines.push((await uploadAnswerImage(file)).line);
       } catch (error) {
         problem ||= error instanceof Error ? error.message : "사진을 올리지 못했어요.";
       }
@@ -706,6 +702,12 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
               }}
             />
             <div className="faq-answer-buttons">
+              <AnswerMediaPicker
+                onPick={(items) => {
+                  insertAnswerLines(items.map(mediaLine));
+                  setMessage(`보관함에서 ${items.length}개를 답변에 넣었어요. [${saveLabel}]를 눌러야 고객 화면에 보여요.`);
+                }}
+              />
               <button type="button" disabled={imageUploading > 0} onClick={() => imageInputRef.current?.click()}>
                 {imageUploading > 0 ? <Loader2 size={15} className="spin-icon" /> : <ImagePlus size={15} />}
                 {imageUploading > 0 ? `사진 올리는 중… (${imageUploading}장)` : "사진 넣기"}
@@ -713,7 +715,7 @@ export function AdminFaqManager({ initialFaqs, initialLiveClaims = [] }: AdminFa
               <AnswerVideoButton progress={answerVideo.progress} onPick={(file) => void answerVideo.upload(file)} />
             </div>
             <span className="form-help">
-              화면 캡처를 답변 칸에 붙여넣거나 사진 파일을 끌어다 놓아도 돼요. 커서 자리에 <strong>사진: 주소</strong> 한 줄이 들어가고,
+              [사진·영상] 메뉴에 올려 둔 것은 [보관함에서 고르기]로 가져와요. 여기서 새로 올린 것도 보관함에 저장돼요. 화면 캡처를 답변 칸에 붙여넣거나 사진 파일을 끌어다 놓아도 돼요. 커서 자리에 <strong>사진: 주소</strong> 한 줄이 들어가고,
               고객 화면에는 그 자리에 사진이 보여요. 그 줄을 지우면 사진도 빠져요. 주소·전화번호 같은 개인정보는 가리고 올려 주세요.
             </span>
             <span className="form-help faq-answer-video-help">

@@ -2,8 +2,10 @@
 
 import { ChevronDown, Copy, Download, ImagePlus, Loader2, Megaphone, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AnswerMediaPicker } from "@/components/AnswerMediaPicker";
 import { CLOSURE_CHANGED_EVENT } from "@/components/LiveChat";
 import { shareOrigin, shareText } from "@/lib/appUrl";
+import { imageDisplayName } from "@/lib/answerImageUpload";
 import {
   DATE_TOKEN,
   type LeaveNoticeSettings,
@@ -255,6 +257,7 @@ export function LeaveNoticePanel() {
     try {
       const upload = new FormData();
       upload.append("file", file);
+      upload.append("name", imageDisplayName(file.name));
       const response = await fetch("/api/admin/faq-images", { method: "POST", body: upload });
       const body = (await response.json().catch(() => ({}))) as { token?: string; error?: string };
       if (!response.ok || !body.token) {
@@ -269,6 +272,26 @@ export function LeaveNoticePanel() {
       setPickImageFor("");
       await load();
       setMessage(`${period.dateLabel} ${brandLabel} 휴무 팝업을 올린 이미지로 바꿨어요. 홈페이지 팝업에는 1분쯤 뒤에 반영돼요.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // 사진·영상 보관함에 올려 둔 사진을 팝업 이미지로 쓴다.
+  async function applyStoredImage(period: PeriodView, token: string) {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    setError("");
+    try {
+      const failed = await patchPeriod(period, token);
+      if (failed) {
+        setError(failed);
+        return;
+      }
+      setPickImageFor("");
+      await load();
+      setMessage(`${period.dateLabel} ${brandLabel} 휴무 팝업을 고른 이미지로 바꿨어요. 홈페이지 팝업에는 1분쯤 뒤에 반영돼요.`);
     } finally {
       setBusy(false);
     }
@@ -583,6 +606,7 @@ export function LeaveNoticePanel() {
                           {busy ? <Loader2 size={14} className="spin-icon" /> : <ImagePlus size={14} />}
                           {selectedBrand.imageUrl ? "다른 이미지로 바꾸기" : "이미지 올리기"}
                         </button>
+                        <AnswerMediaPicker imagesOnly disabled={busy} onPick={([item]) => item && void applyStoredImage(selected, item.token)} />
                         <em>
                           JPG·PNG·GIF, {NOTICE_IMAGE_MB}MB까지. 팝업 폭(최대 560px)에 맞춰 줄어들어요 — 가로 1120px 정도로 만들면
                           휴대폰에서도 선명해요.

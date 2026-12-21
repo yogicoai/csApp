@@ -6,6 +6,7 @@ import { deleteModel, model, models, Schema } from "mongoose";
 const faqImageSchema = new Schema(
   {
     token: { type: String, required: true, unique: true },
+    name: { type: String, default: "" }, // 보관함에서 찾을 이름(고객에게는 안 보임)
     contentType: { type: String, required: true },
     size: { type: Number, required: true },
     data: { type: Buffer, required: true },

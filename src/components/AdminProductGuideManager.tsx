@@ -2,9 +2,12 @@
 
 import { ImagePlus, Loader2, PackageSearch, Pencil, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { AnswerMediaPicker, mediaLine } from "@/components/AnswerMediaPicker";
 import { AnswerVideoButton, useAnswerVideoUpload } from "@/components/AnswerVideoUpload";
+import { type GuideExample, ProductGuideHelp } from "@/components/ProductGuideHelp";
 import { RichAnswer } from "@/components/RichAnswer";
-import { imageFileName, imageFilesOf, prepareImage } from "@/lib/imagePrep";
+import { uploadAnswerImage } from "@/lib/answerImageUpload";
+import { imageFilesOf } from "@/lib/imagePrep";
 import {
   GUIDE_GRADE_LABEL,
   GUIDE_GRADES,
@@ -61,9 +64,12 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
   const [testText, setTestText] = useState("");
   const [testMonth, setTestMonth] = useState(""); // 미리 맞춰 보기의 구매 연월(YYYY-MM) — 비우면 기간 조건은 보지 않는다
   const fileRef = useRef<HTMLInputElement>(null);
+  function appendLines(lines: string[]) {
+    setForm((current) => ({ ...current, answer: `${current.answer.replace(/\s+$/, "")}${current.answer.trim() ? "\n" : ""}${lines.join("\n")}` }));
+  }
   // 안내 글에 영상 넣기 — 드롭박스 '셀프가이드 영상' 폴더에 올리고 '영상: 주소' 줄을 글 끝에 붙인다.
   const answerVideo = useAnswerVideoUpload((line) => {
-    setForm((current) => ({ ...current, answer: `${current.answer.replace(/\s+$/, "")}${current.answer.trim() ? "\n" : ""}${line}` }));
+    appendLines([line]);
     setMessage("영상을 넣었어요. 저장을 눌러야 고객 화면에 보여요.");
   }, setMessage);
 
@@ -111,6 +117,15 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
     }
   }
 
+  // 사용방법 팝업의 예제를 입력 칸에 채운다 — ○○ 가 고객에게 보이지 않게 '보이기'는 끈다.
+  function fillExample(example: GuideExample) {
+    const writing = form.id || form.title.trim() || form.keywords.trim() || form.answer.trim();
+    if (writing && !window.confirm("지금 쓰던 내용을 지우고 예제로 채울까요?")) return false;
+    setForm({ ...EMPTY, ...example, active: false });
+    setMessage("예제를 채웠어요. ○○를 실제 내용으로 바꾸고, ‘고객 화면에 보이기’를 켠 뒤 저장해 주세요.");
+    return true;
+  }
+
   async function remove(guide: GuideRow) {
     if (!window.confirm(`'${guide.title}' 안내를 지울까요?`)) return;
     const response = await fetch(`/api/admin/product-guides/${guide.id}`, { method: "DELETE" });
@@ -127,19 +142,13 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
     const lines: string[] = [];
     try {
       for (const file of files) {
-        const blob = await prepareImage(file);
-        const data = new FormData();
-        data.append("file", blob, imageFileName(blob));
-        const response = await fetch("/api/admin/faq-images", { method: "POST", body: data });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error || "사진을 올리지 못했어요.");
-        lines.push(body.line);
+        lines.push((await uploadAnswerImage(file)).line);
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "사진을 올리지 못했어요.");
     } finally {
       if (lines.length) {
-        setForm((current) => ({ ...current, answer: `${current.answer.replace(/\s+$/, "")}${current.answer.trim() ? "\n" : ""}${lines.join("\n")}` }));
+        appendLines(lines);
         setMessage(`사진 ${lines.length}장을 넣었어요. 저장을 눌러야 고객 화면에 보여요.`);
       }
       setUploading(0);
@@ -148,6 +157,10 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
   }
 
   return (
+    <>
+    <div className="help-popup-bar">
+      <ProductGuideHelp onUse={fillExample} />
+    </div>
     <section className="faq-admin-layout">
       <div className="admin-panel">
         <div className="panel-title">
@@ -227,6 +240,12 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
           <div className="faq-answer-images">
             <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/gif" multiple hidden onChange={(event) => void addImages(event.target.files)} />
             <div className="faq-answer-buttons">
+              <AnswerMediaPicker
+                onPick={(items) => {
+                  appendLines(items.map(mediaLine));
+                  setMessage(`보관함에서 ${items.length}개를 넣었어요. 저장을 눌러야 고객 화면에 보여요.`);
+                }}
+              />
               <button type="button" disabled={uploading > 0} onClick={() => fileRef.current?.click()}>
                 {uploading ? <Loader2 size={15} className="spin-icon" /> : <ImagePlus size={15} />}
                 {uploading ? `사진 올리는 중… (${uploading}장)` : "사진 넣기"}
@@ -234,7 +253,7 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
               <AnswerVideoButton progress={answerVideo.progress} onPick={(file) => void answerVideo.upload(file)} />
             </div>
             <span className="form-help">
-              사진은 붙여넣기도 돼요. 동영상은 [동영상 넣기]로 MP4·MOV(150MB까지)를 올리거나, 유튜브에 <strong>일부 공개</strong>로 올리고(비공개는
+              [사진·영상] 메뉴에 올려 둔 것은 [보관함에서 고르기]로 가져와요. 사진은 붙여넣기도 돼요. 동영상은 [동영상 넣기]로 MP4·MOV(150MB까지)를 올리거나, 유튜브에 <strong>일부 공개</strong>로 올리고(비공개는
               고객에게 안 보여요) 주소를 넣어 주세요. 공유 버튼 주소·Shorts 주소도 돼요.
             </span>
           </div>
@@ -329,9 +348,10 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
             ))}
           </ul>
         ) : (
-          <p className="form-help">아직 안내가 없어요. CS 추천 자료를 받으면 제품·등급별로 하나씩 추가해 주세요.</p>
+          <p className="form-help">아직 안내가 없어요. 위쪽 [사용방법 · 예제 보기]에서 예제를 골라 시작해 보세요.</p>
         )}
       </div>
     </section>
+    </>
   );
 }

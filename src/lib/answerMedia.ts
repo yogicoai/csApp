@@ -58,7 +58,7 @@ export async function listAnswerMedia(): Promise<MediaList> {
   await connectDB();
   const [sources, images, videos] = await Promise.all([
     mediaSources(),
-    FaqImage.find({}, { token: 1, size: 1, contentType: 1, createdAt: 1 }).sort({ createdAt: -1 }).lean<TextDoc[]>(),
+    FaqImage.find({}, { token: 1, name: 1, size: 1, contentType: 1, createdAt: 1 }).sort({ createdAt: -1 }).lean<TextDoc[]>(),
     AnswerVideo.find({ status: "ready" }, { token: 1, name: 1, size: 1, createdAt: 1 }).sort({ createdAt: -1 }).lean<TextDoc[]>(),
   ]);
   const uses = collectMediaUses(sources);
@@ -76,6 +76,14 @@ export async function listAnswerMedia(): Promise<MediaList> {
     images: images.map((doc) => item("image", doc, text(doc.contentType))),
     dropbox: isDropboxConfigured(),
   };
+}
+
+/** 보관함에서 찾을 이름 바꾸기 — 주소(토큰)는 그대로라 쓰는 답변에는 영향이 없다. 드롭박스 파일 이름도 바꾸지 않는다. */
+export async function renameAnswerMedia(kind: MediaKind, token: string, name: string) {
+  await connectDB();
+  const result =
+    kind === "image" ? await FaqImage.updateOne({ token }, { $set: { name } }) : await AnswerVideo.updateOne({ token, status: "ready" }, { $set: { name } });
+  return result.matchedCount > 0;
 }
 
 /** 지우기 — 지금 보이는 답변에서 쓰고 있으면 막는다(보관된 FAQ 에만 있으면 지울 수 있다). */

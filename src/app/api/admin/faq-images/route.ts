@@ -17,6 +17,7 @@ export async function POST(request: Request) {
   const image = await readChatImage(form.get("file"), "upload");
   if ("error" in image) return NextResponse.json({ error: image.error }, { status: 400 });
 
-  const saved = await saveFaqImage(image.bytes, image.type, shareOrigin(publicOrigin(request)));
+  const name = String(form.get("name") ?? "").trim().slice(0, 80);
+  const saved = await saveFaqImage(image.bytes, image.type, shareOrigin(publicOrigin(request)), name);
   return NextResponse.json({ token: saved.token, url: saved.url, line: saved.line }, { status: 201 });
 }

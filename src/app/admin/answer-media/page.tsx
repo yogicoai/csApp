@@ -1,4 +1,5 @@
 import { AdminAnswerMedia } from "@/components/AdminAnswerMedia";
+import { AnswerMediaHelp } from "@/components/AnswerMediaHelp";
 import { isAuthed } from "@/lib/adminAuth";
 import { listAnswerMedia } from "@/lib/answerMedia";
 
@@ -15,10 +16,11 @@ export default async function AdminAnswerMediaPage() {
           <p className="eyebrow">CS Center</p>
           <h1>사진·영상 관리</h1>
           <p className="admin-header-desc">
-            답변에 넣은 사진과 영상, 연차 관리에서 휴무 팝업으로 올린 이미지를 모아 어디서 쓰는지 보여 줍니다. 영상 원본은 드롭박스
-            ‘고객지원/셀프가이드 영상’ 폴더에 있어요. 쓰는 답변이 있거나 아직 끝나지 않은 휴무의 팝업 이미지는 지울 수 없어요.
+            사진과 영상을 올려 두는 보관함입니다. FAQ·제품 맞춤 안내·휴무 팝업에서 [보관함에서 고르기]를 누르면 여기 있는 것을 가져다 쓸 수
+            있어요.
           </p>
         </div>
+        <AnswerMediaHelp />
       </section>
       <AdminAnswerMedia initial={media} />
     </main>

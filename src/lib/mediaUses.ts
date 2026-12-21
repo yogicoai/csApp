@@ -16,6 +16,13 @@ export type MediaItem = {
 };
 export type MediaList = { videos: MediaItem[]; images: MediaItem[]; dropbox: boolean };
 
+const IMAGE_TYPE: Record<string, string> = { "image/jpeg": "JPG", "image/png": "PNG", "image/gif": "GIF" };
+
+/** 화면에 보일 이름 — 이름 없이 올린 사진(붙여넣기·예전 사진)은 형식으로 부른다. */
+export function mediaName(item: MediaItem) {
+  return item.name || (item.kind === "video" ? "이름 없는 영상" : `이름 없는 사진(${IMAGE_TYPE[item.contentType] ?? "이미지"})`);
+}
+
 export const MEDIA_WHERE_LABEL: Record<MediaWhere, string> = {
   faq: "FAQ",
   claim: "응대 자산",

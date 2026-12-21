@@ -75,7 +75,17 @@ export function useAnswerVideoUpload(onLine: (line: string) => void, onMessage: 
 }
 
 /** [동영상 넣기] 버튼 + 숨은 파일 고르기 */
-export function AnswerVideoButton({ progress, onPick }: { progress: number | null; onPick: (file: File) => void }) {
+export function AnswerVideoButton({
+  progress,
+  onPick,
+  label = "동영상 넣기",
+  disabled = false,
+}: {
+  progress: number | null;
+  onPick: (file: File) => void;
+  label?: string;
+  disabled?: boolean;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -91,9 +101,9 @@ export function AnswerVideoButton({ progress, onPick }: { progress: number | nul
           if (file) onPick(file);
         }}
       />
-      <button type="button" disabled={progress !== null} onClick={() => inputRef.current?.click()}>
+      <button type="button" disabled={disabled || progress !== null} onClick={() => inputRef.current?.click()}>
         {progress !== null ? <Loader2 size={15} className="spin-icon" /> : <Film size={15} />}
-        {progress !== null ? `영상 올리는 중… ${progress}%` : "동영상 넣기"}
+        {progress !== null ? `영상 올리는 중… ${progress}%` : label}
       </button>
     </>
   );

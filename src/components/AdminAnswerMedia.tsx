@@ -1,16 +1,18 @@
 "use client";
 
-import { Copy, Film, ImageIcon, Loader2, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { FAQ_IMAGE_PATH, faqImageLine } from "@/lib/answerImages";
-import { shareOrigin } from "@/lib/appUrl";
-import { ANSWER_VIDEO_PATH, answerVideoLine } from "@/lib/answerVideos";
-import { MEDIA_WHERE_LABEL, type MediaItem, type MediaKind, type MediaList } from "@/lib/mediaUses";
+import { Copy, Film, ImageIcon, ImagePlus, Loader2, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { mediaLine } from "@/components/AnswerMediaPicker";
+import { AnswerVideoButton, useAnswerVideoUpload } from "@/components/AnswerVideoUpload";
+import { FAQ_IMAGE_PATH } from "@/lib/answerImages";
+import { uploadAnswerImage } from "@/lib/answerImageUpload";
+import { ANSWER_VIDEO_PATH } from "@/lib/answerVideos";
+import { imageFilesOf } from "@/lib/imagePrep";
+import { MEDIA_WHERE_LABEL, mediaName, type MediaItem, type MediaKind, type MediaList } from "@/lib/mediaUses";
 
-// 사진·영상 관리 — 답변에 넣은 사진(앱 DB)·영상(드롭박스 '셀프가이드 영상')을 한곳에서 보고, 안 쓰는 것을 지운다.
+// 사진·영상 보관함 — 사진(앱 DB)·영상(드롭박스 '셀프가이드 영상')을 올려 두고, 이름을 붙이고, 어디서 쓰는지 보고, 안 쓰는 것을 지운다.
 const KIND_PATH: Record<MediaKind, string> = { image: FAQ_IMAGE_PATH, video: ANSWER_VIDEO_PATH };
 const KIND_API: Record<MediaKind, string> = { image: "images", video: "videos" };
-const IMAGE_TYPE: Record<string, string> = { "image/jpeg": "JPG", "image/png": "PNG", "image/gif": "GIF" };
 
 // 한국 시간 "2026.12.17 14:05" — 서버·브라우저 모두 같은 글자가 나오게 직접 만든다.
 function kstLabel(iso: string) {
@@ -34,6 +36,13 @@ export function AdminAnswerMedia({ initial }: { initial: MediaList }) {
   const [deleting, setDeleting] = useState("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const [uploading, setUploading] = useState(0); // 남은 사진 수
+  const [renaming, setRenaming] = useState<{ key: string; name: string } | null>(null);
+  const imageRef = useRef<HTMLInputElement>(null);
+  const video = useAnswerVideoUpload(() => {
+    setMessage("영상을 올렸어요. FAQ·제품 맞춤 안내에서 [보관함에서 고르기]로 넣어 주세요.");
+    void reload();
+  }, setMessage);
 
   const unusedCount = [...media.videos, ...media.images].filter((item) => item.uses.length === 0).length;
   const visible = (items: MediaItem[]) => (unusedOnly ? items.filter((item) => item.uses.length === 0) : items);
@@ -51,9 +60,53 @@ export function AdminAnswerMedia({ initial }: { initial: MediaList }) {
     }
   }
 
+  async function addImages(files: File[]) {
+    if (!files.length || uploading) return;
+    setMessage("");
+    let done = 0;
+    let problem = "";
+    for (const [index, file] of files.entries()) {
+      setUploading(files.length - index);
+      try {
+        await uploadAnswerImage(file);
+        done += 1;
+      } catch (error) {
+        problem ||= error instanceof Error ? error.message : "사진을 올리지 못했어요.";
+      }
+    }
+    setUploading(0);
+    if (done) await reload();
+    setMessage([done ? `사진 ${done}장을 올렸어요. FAQ·제품 맞춤 안내에서 [보관함에서 고르기]로 넣어 주세요.` : "", problem].filter(Boolean).join(" "));
+  }
+
+  async function rename(item: MediaItem) {
+    const name = renaming?.name.trim() ?? "";
+    if (!name) {
+      setMessage("이름을 적어 주세요.");
+      return;
+    }
+    try {
+      const response = await fetch(`/api/admin/answer-media/${KIND_API[item.kind]}/${encodeURIComponent(item.token)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setMessage(body.error || "이름을 바꾸지 못했어요.");
+        return;
+      }
+      const apply = (list: MediaItem[]) => list.map((other) => (keyOf(other) === keyOf(item) ? { ...other, name } : other));
+      setMedia((current) => ({ ...current, videos: apply(current.videos), images: apply(current.images) }));
+      setRenaming(null);
+      setMessage("이름을 바꿨어요.");
+    } catch {
+      setMessage("이름을 바꾸지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.");
+    }
+  }
+
   async function copyLine(item: MediaItem) {
-    const url = `${shareOrigin(window.location.origin)}${KIND_PATH[item.kind]}${item.token}`;
-    const line = item.kind === "video" ? answerVideoLine(url) : faqImageLine(url);
+    const line = mediaLine(item);
     try {
       await navigator.clipboard.writeText(line);
       setMessage(`복사했어요. 답변 칸에 붙여 넣으면 그 자리에 ${item.kind === "video" ? "영상" : "사진"}이 보여요: ${line}`);
@@ -115,7 +168,23 @@ export function AdminAnswerMedia({ initial }: { initial: MediaList }) {
                 )}
               </div>
               <div className="answer-media-info">
-                <b>{item.kind === "video" ? item.name || "영상" : `사진 · ${IMAGE_TYPE[item.contentType] ?? "이미지"}`}</b>
+                {renaming?.key === keyOf(item) ? (
+                  <form
+                    className="answer-media-rename"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void rename(item);
+                    }}
+                  >
+                    <input autoFocus maxLength={80} value={renaming.name} aria-label="이름" onChange={(event) => setRenaming({ key: keyOf(item), name: event.target.value })} />
+                    <button type="submit">저장</button>
+                    <button type="button" onClick={() => setRenaming(null)}>
+                      취소
+                    </button>
+                  </form>
+                ) : (
+                  <b>{mediaName(item)}</b>
+                )}
                 <small>
                   {sizeLabel(item.size)} · {kstLabel(item.createdAt)} 올림
                 </small>
@@ -136,6 +205,9 @@ export function AdminAnswerMedia({ initial }: { initial: MediaList }) {
                 <button type="button" onClick={() => void copyLine(item)}>
                   <Copy size={14} /> 줄 복사
                 </button>
+                <button type="button" onClick={() => setRenaming({ key: keyOf(item), name: item.name })}>
+                  <Pencil size={14} /> 이름
+                </button>
                 <button
                   type="button"
                   disabled={locked || deleting !== ""}
@@ -154,6 +226,34 @@ export function AdminAnswerMedia({ initial }: { initial: MediaList }) {
 
   return (
     <section className="answer-media">
+      <div className="admin-panel answer-media-upload">
+        <div className="faq-answer-images">
+          <input
+            ref={imageRef}
+            className="answer-media-image-input"
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(event) => {
+              const files = imageFilesOf(event.target.files);
+              event.target.value = "";
+              void addImages(files);
+            }}
+          />
+          <div className="faq-answer-buttons">
+            <button type="button" disabled={uploading > 0} onClick={() => imageRef.current?.click()}>
+              {uploading ? <Loader2 size={15} className="spin-icon" /> : <ImagePlus size={15} />}
+              {uploading ? `사진 올리는 중… (${uploading}장 남음)` : "사진 올리기"}
+            </button>
+            <AnswerVideoButton label="영상 올리기" disabled={!media.dropbox} progress={video.progress} onPick={(file) => void video.upload(file)} />
+          </div>
+          <span className="form-help">
+            올린 뒤 [이름]으로 알아보기 쉬운 이름을 붙여 두면 고를 때 찾기 쉬워요. 올려 두기만 하면 고객에게는 보이지 않아요. 사진은 여러 장을 한 번에
+            올릴 수 있고, 영상은 MP4·MOV 150MB까지예요.
+          </span>
+        </div>
+      </div>
       <div className="answer-media-toolbar">
         <p>
           영상 {media.videos.length}개 · 사진 {media.images.length}장 · 안 쓰는 것 {unusedCount}개
@@ -179,14 +279,14 @@ export function AdminAnswerMedia({ initial }: { initial: MediaList }) {
         {!media.dropbox && (
           <p className="form-help">이 서버에는 드롭박스 연결 설정(DROPBOX_*)이 없어 영상을 올리거나 재생할 수 없어요.</p>
         )}
-        {rows(media.videos, "아직 올린 영상이 없어요. FAQ 관리·제품 맞춤 안내의 [동영상 넣기]로 올려 주세요.")}
+        {rows(media.videos, "아직 올린 영상이 없어요. 위 [영상 올리기]로 올려 주세요.")}
       </div>
       <div className="admin-panel">
         <div className="panel-title">
           <ImageIcon size={20} />
           <h2>사진 ({media.images.length})</h2>
         </div>
-        {rows(media.images, "아직 올린 사진이 없어요. FAQ 관리·제품 맞춤 안내의 [사진 넣기]로 올려 주세요.")}
+        {rows(media.images, "아직 올린 사진이 없어요. 위 [사진 올리기]로 올려 주세요.")}
       </div>
     </section>
   );

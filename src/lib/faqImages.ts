@@ -7,10 +7,10 @@ import { FaqImage } from "@/models/FaqImage";
 // FAQ 답변에 넣는 사진 — 이 서버(DB)에 보관하고 토큰 주소로 내준다(외부 FTP·저장소 없이).
 
 // 사진을 보관하고 답변에 넣을 줄("사진: https://<서버>/api/faq-images/<토큰>")을 돌려준다.
-export async function saveFaqImage(bytes: Buffer, type: ChatImageType, origin: string) {
+export async function saveFaqImage(bytes: Buffer, type: ChatImageType, origin: string, name = "") {
   await connectDB();
   const token = randomBytes(18).toString("base64url");
-  await FaqImage.create({ token, contentType: type, size: bytes.length, data: bytes });
+  await FaqImage.create({ token, name, contentType: type, size: bytes.length, data: bytes });
   const url = `${origin}${FAQ_IMAGE_PATH}${token}`;
   return { token, url, line: faqImageLine(url) };
 }
