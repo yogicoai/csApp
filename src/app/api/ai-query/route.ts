@@ -6,6 +6,7 @@ import { filterFaqsByChannel } from "@/lib/faqVisibility";
 import { isBlockedIp } from "@/lib/ipBlock";
 import { todayClosureState } from "@/lib/liveChatClosures";
 import { isLiveChatOpen } from "@/lib/liveChatHours";
+import { discontinuedPromptNote } from "@/lib/discontinued";
 import { maskPersonalInfo } from "@/lib/pii";
 import { getLiveClaims, type ClaimItem } from "@/lib/repositories/claimRepository";
 import { getPublishedFaqs } from "@/lib/repositories/faqRepository";
@@ -396,7 +397,7 @@ async function streamGroundedAnswer(
         model: ANSWER_MODEL,
         max_tokens: ANSWER_MAX_TOKENS,
         ...(ANSWER_SUPPORTS_EFFORT ? { output_config: { effort: "low" } } : {}),
-        system: ANSWER_INSTRUCTIONS,
+        system: ANSWER_INSTRUCTIONS + discontinuedPromptNote(),
         stream: true,
         messages: [
           {

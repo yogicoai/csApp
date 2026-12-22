@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireAdmin } from "@/lib/adminAuth";
+import { isAuthed, requireAdmin } from "@/lib/adminAuth";
+import { cleanDiscontinuedList } from "@/lib/discontinued";
 import { connectDB } from "@/lib/db";
 import { invalidatePublishedFaqs } from "@/lib/repositories/faqRepository";
 import { Faq } from "@/models/Faq";
@@ -22,8 +23,9 @@ export async function GET() {
     category: 1,
     subcategory: 1,
     updatedAt: -1,
-  });
-  return NextResponse.json({ faqs });
+  }).lean<Array<{ question: string; answer: string; keywords?: string[] }>>();
+  // 로그인하지 않은 곳(공개)에는 판매 종료된 제품 이야기를 지워서 준다.
+  return NextResponse.json({ faqs: (await isAuthed()) ? faqs : cleanDiscontinuedList(faqs) });
 }
 
 export async function POST(request: Request) {

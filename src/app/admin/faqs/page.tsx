@@ -1,5 +1,6 @@
 import { AdminFaqManager } from "@/components/AdminFaqManager";
 import { ClaimAssetsButton } from "@/components/ClaimAssetsButton";
+import { DiscontinuedCheck } from "@/components/DiscontinuedCheck";
 import { isAuthed } from "@/lib/adminAuth";
 import { getAllClaims } from "@/lib/repositories/claimRepository";
 import { getAdminFaqs } from "@/lib/repositories/faqRepository";
@@ -25,6 +26,7 @@ export default async function AdminFaqsPage({ searchParams }: { searchParams: Pr
         </div>
       </section>
 
+      <DiscontinuedCheck faqs={faqs} />
       <AdminFaqManager initialFaqs={faqs} initialLiveClaims={liveClaims} />
     </main>
   );

@@ -1,6 +1,7 @@
 import { connectDB } from "@/lib/db";
 import { Claim } from "@/models/Claim";
 import type { FaqItem } from "@/lib/sample-data";
+import { activeDiscontinued, cleanDiscontinuedFaq } from "@/lib/discontinued";
 
 export type ClaimStatus = "review" | "live" | "hold";
 
@@ -76,7 +77,18 @@ export function invalidateLiveClaims() {
   liveCache = null;
 }
 
+// 고객·AI 에게 쓰이는 응대 자산 — 판매 종료된 제품 이야기는 지운다(원문은 DB 그대로).
 export async function getLiveClaims(): Promise<ClaimItem[]> {
+  const items = activeDiscontinued();
+  const claims = await loadLiveClaims();
+  if (!items.length) return claims;
+  return claims.flatMap((claim) => {
+    const cleaned = cleanDiscontinuedFaq({ question: claim.situation, answer: claim.answer, keywords: claim.keywords }, items);
+    return cleaned ? [{ ...claim, situation: cleaned.question, answer: cleaned.answer, keywords: cleaned.keywords ?? [] }] : [];
+  });
+}
+
+async function loadLiveClaims(): Promise<ClaimItem[]> {
   if (liveCache && Date.now() - liveCache.at < LIVE_TTL_MS) {
     return liveCache.data;
   }

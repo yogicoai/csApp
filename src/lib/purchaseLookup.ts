@@ -10,6 +10,11 @@ import { kstToday, shiftDay } from "@/lib/liveChatHours";
 import { isOnlineDataConfigured, searchOtherChannelOrdersByNameAndPhone } from "@/lib/onlineData";
 import { monthsBetween, productGrade, squash } from "@/lib/productGrade";
 import { type ProductGuideView, listProductGuides, matchGuides } from "@/lib/productGuides";
+import { activeDiscontinued, cleanDiscontinuedText, mentionsDiscontinued, stripDiscontinuedName } from "@/lib/discontinued";
+import { filterFaqsByChannel } from "@/lib/faqVisibility";
+import { type RelatedFaq, relatedFaqsFor } from "@/lib/relatedFaqs";
+import { listProductFaqRules } from "@/lib/relatedFaqsServer";
+import { getPublishedFaqs } from "@/lib/repositories/faqRepository";
 import { PurchaseLookupFailure } from "@/models/PurchaseLookupFailure";
 
 export const PURCHASE_LOOKUP_YEARS = 3;
@@ -23,7 +28,7 @@ const PRODUCT_LIMIT = 30;
 export type PurchasedProduct = { name: string; option: string; grade: string; channel: string; month: string; certified: boolean };
 export type PurchaseGuide = { id: string; title: string; answer: string; products: string[] };
 // unavailable: 불러오지 못한 곳(예: "스마트스토어·매장 택배") — 화면이 '일부를 못 불러왔다'고 알려 준다.
-export type PurchaseLookupResult = { products: PurchasedProduct[]; guides: PurchaseGuide[]; unavailable: string[] };
+export type PurchaseLookupResult = { products: PurchasedProduct[]; guides: PurchaseGuide[]; faqs: RelatedFaq[]; unavailable: string[] };
 
 export const MALL_SOURCE = "자사몰";
 export const OTHER_SOURCE = "스마트스토어·매장 택배";
@@ -356,8 +361,53 @@ export function guidesFor(entries: ProductEntry[], guides: ProductGuideView[], t
     .filter((guide) => guide.products.length);
 }
 
-export async function lookupPurchases(name: string, digits: string): Promise<PurchaseLookupResult> {
-  const [found, guides] = await Promise.all([findOrders(name, digits), listProductGuides(true)]);
-  const entries = collectProducts(found.orders, found.sales);
-  return { products: entries.map((entry) => entry.product), guides: guidesFor(entries, guides), unavailable: found.unavailable };
+// 판매 종료된 등급(프리미엄 플러스 등)은 배지를 붙이지 않고, 그 등급·이름이 들어간 안내는 쓰지 않으며 안내 글에서도 지운다.
+export function withoutDiscontinued(entries: ProductEntry[], guides: ProductGuideView[], items = activeDiscontinued()) {
+  if (!items.length) return { entries, guides };
+  return {
+    // 등급 배지를 떼고 보이는 이름·옵션에서도 뺀다(추천 표 맞추기용 matchText 는 그대로).
+    entries: entries.map((entry) =>
+      mentionsDiscontinued(`${entry.product.grade}\n${entry.product.name}\n${entry.product.option}`, items)
+        ? {
+            ...entry,
+            product: {
+              ...entry.product,
+              grade: mentionsDiscontinued(entry.product.grade, items) ? "" : entry.product.grade,
+              name: stripDiscontinuedName(entry.product.name, items),
+              option: stripDiscontinuedName(entry.product.option, items),
+            },
+          }
+        : entry,
+    ),
+    guides: guides
+      .filter((guide) => !mentionsDiscontinued(`${guide.grade}\n${guide.title}`, items))
+      .map((guide) => ({ ...guide, answer: cleanDiscontinuedText(guide.answer, items) })),
+  };
+}
+
+// 구매한 제품 관련 자주 묻는 질문 — 자동으로 고른 글 + CS 규칙. 못 불러와도 조회는 그대로 돌려준다.
+async function relatedFaqs(entries: ProductEntry[], channel: string): Promise<RelatedFaq[]> {
+  if (!entries.length) return [];
+  try {
+    const [faqs, rules] = await Promise.all([getPublishedFaqs(), listProductFaqRules()]);
+    return relatedFaqsFor(
+      entries.map((entry) => entry.product.name),
+      filterFaqsByChannel(faqs, channel),
+      rules,
+    );
+  } catch (error) {
+    console.error("[purchase-lookup] 관련 FAQ 실패", error instanceof Error ? error.message : error);
+    return [];
+  }
+}
+
+export async function lookupPurchases(name: string, digits: string, channel = "ownmall"): Promise<PurchaseLookupResult> {
+  const [found, allGuides] = await Promise.all([findOrders(name, digits), listProductGuides(true)]);
+  const { entries, guides } = withoutDiscontinued(collectProducts(found.orders, found.sales), allGuides);
+  return {
+    products: entries.map((entry) => entry.product),
+    guides: guidesFor(entries, guides),
+    faqs: await relatedFaqs(entries, channel),
+    unavailable: found.unavailable,
+  };
 }

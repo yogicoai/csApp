@@ -7,6 +7,7 @@ import {
   type OrderCandidate,
   type OrderMatch,
 } from "@/lib/cafe24/service";
+import { discontinuedPromptNote } from "@/lib/discontinued";
 import type { LiveChatRecord } from "@/lib/liveChat";
 import { dayLabel, kstToday, shiftDay } from "@/lib/liveChatHours";
 import { isOnlineDataConfigured, searchOtherChannelOrders } from "@/lib/onlineData";
@@ -397,7 +398,7 @@ async function requestClaude(
         max_tokens: ASSIST_MAX_TOKENS,
         output_config: { effort: ASSIST_EFFORT[mode] },
         fallbacks: "default",
-        system: SYSTEM_PROMPT[target][mode],
+        system: SYSTEM_PROMPT[target][mode] + discontinuedPromptNote(),
         messages,
         ...(toolChoice ? { tools: ORDER_TOOLS, tool_choice: { type: toolChoice } } : {}),
       }),

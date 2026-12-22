@@ -1,21 +1,23 @@
 "use client";
 
-import { AlertCircle, BadgeCheck, ChevronDown, Loader2, PackageSearch, ShieldCheck } from "lucide-react";
+import { AlertCircle, BadgeCheck, ChevronDown, HelpCircle, Loader2, PackageSearch, ShieldCheck } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { RichAnswer } from "@/components/RichAnswer";
 
 type Product = { name: string; option: string; grade: string; channel: string; month: string; certified?: boolean };
 type Guide = { id: string; title: string; answer: string; products: string[] };
+type RelatedFaq = { id: string; question: string; answer: string; category: string; products: string[] };
 
 // 셀프가이드 '내 제품 맞춤 안내' — 주문할 때 적은 이름 + 휴대폰 번호로 최근 3년 구매 제품을 찾고,
-// CS 가 만든 추천 표에서 그 제품에 맞는 충전재·커버·관리 안내를 보여 준다.
-export function MyProductGuide() {
+// CS 가 만든 추천 표에서 그 제품에 맞는 충전재·커버·관리 안내를 보여 주고,
+// 아래에 그 제품 관련 자주 묻는 질문(제품 이름으로 자동 + CS 가 추가·빼기)을 펼쳐 볼 수 있게 보여 준다.
+export function MyProductGuide({ channel = "ownmall", onFaqOpen }: { channel?: string; onFaqOpen?: (faqId: string) => void }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<{ products: Product[]; guides: Guide[]; unavailable?: string[] } | null>(null);
+  const [result, setResult] = useState<{ products: Product[]; guides: Guide[]; faqs?: RelatedFaq[]; unavailable?: string[] } | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -27,7 +29,7 @@ export function MyProductGuide() {
       const response = await fetch("/api/purchase-lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, phone }),
+        body: JSON.stringify({ name, phone, channel }),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || "조회하지 못했어요. 잠시 뒤 다시 해 주세요.");
@@ -126,15 +128,41 @@ export function MyProductGuide() {
                 </p>
               )}
 
-              {result.guides.length ? (
-                result.guides.map((guide) => (
-                  <section className="my-product-guide" key={guide.id}>
-                    <h3>{guide.title}</h3>
-                    <p className="my-product-for">{guide.products.join(", ")}</p>
-                    <RichAnswer text={guide.answer} />
-                  </section>
-                ))
-              ) : (
+              {result.guides.map((guide) => (
+                <section className="my-product-guide" key={guide.id}>
+                  <h3>{guide.title}</h3>
+                  <p className="my-product-for">{guide.products.join(", ")}</p>
+                  <RichAnswer text={guide.answer} />
+                </section>
+              ))}
+
+              {!!result.faqs?.length && (
+                <section className="my-product-faqs">
+                  <h3>
+                    <HelpCircle size={16} aria-hidden="true" />
+                    구매하신 제품 관련 자주 묻는 질문
+                  </h3>
+                  {result.faqs.map((faq) => (
+                    <details
+                      key={faq.id}
+                      className="my-product-faq"
+                      onToggle={(event) => {
+                        if ((event.currentTarget as HTMLDetailsElement).open) onFaqOpen?.(faq.id);
+                      }}
+                    >
+                      <summary>
+                        <span>{faq.question}</span>
+                        <small>{faq.products.join(", ")}</small>
+                      </summary>
+                      <div className="my-product-faq-answer">
+                        <RichAnswer text={faq.answer} />
+                      </div>
+                    </details>
+                  ))}
+                </section>
+              )}
+
+              {!result.guides.length && !result.faqs?.length && (
                 <p className="my-product-empty">
                   이 제품에 맞는 안내를 아직 준비 중이에요. 아래 문의 종류에서 찾거나 상담으로 문의해 주세요.
                 </p>

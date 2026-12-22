@@ -1,6 +1,7 @@
 "use client";
 
 import { ImagePlus, Loader2, PackageSearch, Pencil, Plus, Trash2 } from "lucide-react";
+import { type DiscontinuedItem, mentionsDiscontinued } from "@/lib/discontinued";
 import { useRef, useState } from "react";
 import { AnswerMediaPicker, mediaLine } from "@/components/AnswerMediaPicker";
 import { AnswerVideoButton, useAnswerVideoUpload } from "@/components/AnswerVideoUpload";
@@ -56,7 +57,14 @@ function todayDay() {
 
 // 내 제품 맞춤 안내 — CS 가 '제품·등급별 추천 표'를 채운다.
 // 고객이 이름+번호로 찾은 구매 제품의 상품명·옵션에 낱말이 들어 있으면 그 안내가 보인다.
-export function AdminProductGuideManager({ initialGuides }: { initialGuides: GuideRow[] }) {
+export function AdminProductGuideManager({
+  initialGuides,
+  discontinued = [],
+}: {
+  initialGuides: GuideRow[];
+  // 서버에서 정한 판매 종료 목록 — 그날부터 등급 선택지에서 숨긴다(브라우저 날짜와 어긋나지 않게).
+  discontinued?: DiscontinuedItem[];
+}) {
   const [guides, setGuides] = useState(initialGuides);
   const [form, setForm] = useState<Form>(EMPTY);
   const [message, setMessage] = useState("");
@@ -181,7 +189,7 @@ export function AdminProductGuideManager({ initialGuides }: { initialGuides: Gui
           <label>
             등급
             <select value={form.grade} onChange={(event) => setForm({ ...form, grade: event.target.value as GuideGrade })}>
-              {GUIDE_GRADES.map((grade) => (
+              {GUIDE_GRADES.filter((grade) => grade === form.grade || !mentionsDiscontinued(grade, discontinued)).map((grade) => (
                 <option key={grade} value={grade}>
                   {GUIDE_GRADE_LABEL[grade]}
                 </option>

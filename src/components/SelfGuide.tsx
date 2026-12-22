@@ -671,7 +671,7 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
               {renderAiAnswer("ai-start")}
             </div>
 
-            <MyProductGuide />
+            <MyProductGuide channel={channel} onFaqOpen={(faqId) => logEvent("question_view", { faqId, metadata: { from: "my_product" } })} />
 
             <div className="browse-block">
               <div className="step-title compact-title">

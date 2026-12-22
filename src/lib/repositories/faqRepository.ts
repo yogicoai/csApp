@@ -2,6 +2,7 @@ import { connectDB } from "@/lib/db";
 import { Faq } from "@/models/Faq";
 import { getSampleFaqs, type FaqItem } from "@/lib/sample-data";
 import { inferFaqSubcategory } from "@/lib/faqGrouping";
+import { cleanDiscontinuedList } from "@/lib/discontinued";
 
 function toFaqItem(document: {
   _id: unknown;
@@ -35,7 +36,12 @@ export function invalidatePublishedFaqs() {
   publishedCache = null;
 }
 
+// 고객 화면·AI 답변·상담 도우미로 나가는 FAQ — 판매 종료된 제품 이야기는 지운 뒤 돌려준다(원문은 DB 그대로).
 export async function getPublishedFaqs(): Promise<FaqItem[]> {
+  return cleanDiscontinuedList(await loadPublishedFaqs());
+}
+
+async function loadPublishedFaqs(): Promise<FaqItem[]> {
   if (publishedCache && Date.now() - publishedCache.at < PUBLISHED_TTL_MS) {
     return publishedCache.data;
   }

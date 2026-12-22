@@ -12,6 +12,7 @@ export const maxDuration = 60;
 const schema = z.object({
   name: z.string().trim().min(2).max(30),
   phone: z.string().trim().max(20),
+  channel: z.string().trim().max(30).regex(/^[a-z0-9-]*$/).optional(),
 });
 
 const NOT_FOUND = "입력한 이름과 휴대폰 번호가 모두 같은 구매 내역을 찾지 못했어요. 주문할 때 적은 이름·번호인지 확인해 주세요.";
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
   const ip = getClientIp(request);
   try {
     if (await isLookupLocked(ip, digits)) return NextResponse.json({ error: LOCKED }, { status: 429 });
-    const result = await lookupPurchases(parsed.data.name, digits);
+    const result = await lookupPurchases(parsed.data.name, digits, parsed.data.channel || "ownmall");
     if (!result.products.length && result.unavailable.length) {
       // 일부를 못 불러온 채로 비었으면 틀린 시도로 세지 않고 다시 해 달라고 한다.
       return NextResponse.json({ error: PARTIAL, unavailable: result.unavailable }, { status: 503 });
