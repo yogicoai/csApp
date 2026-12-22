@@ -3,8 +3,9 @@
 //  2) FAQ 질문·낱말에 그 낱말이 들어간 글을 고른다. 가장 길게(구체적으로) 맞는 낱말의 글만 쓴다 —
 //     '롤 맥스' 고객에게 '맥스' 글이 섞이지 않게.
 //  3) '맥스'로 찾을 때 '롤 맥스'·'더블맥스'처럼 앞에 다른 제품 낱말이 붙은 글은 맞지 않는 것으로 본다.
-//  4) CS 가 만든 규칙(낱말 → 추가·빼기)을 마지막에 적용한다.
-import { squash } from "@/lib/productGrade";
+//  4) CS 가 만든 규칙(낱말 → 추가·빼기)을 마지막에 적용한다. 규칙 낱말은 추천 표 낱말과 똑같이 맞춘다
+//     (제품 이름 목록이 있으면 '맥스' 규칙은 맥스에만 — 롤 맥스·맥스 커버에는 안 붙음, '맥스 전체'는 모두).
+import { type CatalogIndex, keywordMatches, squash } from "@/lib/productGrade";
 
 export type RelatedFaqSource = { id: string; question: string; answer: string; category: string; keywords?: string[] };
 export type RelatedFaqRule = { word: string; add: string[]; hide: string[] };
@@ -100,25 +101,30 @@ export function autoFaqIds(name: string, faqs: RelatedFaqSource[], limit = RELAT
   return { word: "", ids: [] as string[] };
 }
 
-export function rulesFor(name: string, rules: RelatedFaqRule[]) {
-  const text = squash(name);
-  return rules.filter((rule) => squash(rule.word) && text.includes(squash(rule.word)));
+export function rulesFor(name: string, rules: RelatedFaqRule[], catalog: CatalogIndex | null = null) {
+  return rules.filter((rule) => keywordMatches(rule.word, name, catalog));
 }
 
 // 제품 하나 — 자동으로 고른 글 + CS 규칙(추가는 앞에, 빼기는 지움).
-export function faqIdsForProduct(name: string, faqs: RelatedFaqSource[], rules: RelatedFaqRule[]) {
-  const matched = rulesFor(name, rules);
+export function faqIdsForProduct(name: string, faqs: RelatedFaqSource[], rules: RelatedFaqRule[], catalog: CatalogIndex | null = null) {
+  const matched = rulesFor(name, rules, catalog);
   const hide = new Set(matched.flatMap((rule) => rule.hide));
   const add = matched.flatMap((rule) => rule.add);
   const auto = autoFaqIds(name, faqs, RELATED_PER_PRODUCT + hide.size).ids.filter((id) => !hide.has(id));
   return Array.from(new Set([...add, ...auto.slice(0, RELATED_PER_PRODUCT)])).filter((id) => !hide.has(id));
 }
 
-export function relatedFaqsFor(productNames: string[], faqs: RelatedFaqSource[], rules: RelatedFaqRule[], total = RELATED_TOTAL): RelatedFaq[] {
+export function relatedFaqsFor(
+  productNames: string[],
+  faqs: RelatedFaqSource[],
+  rules: RelatedFaqRule[],
+  total = RELATED_TOTAL,
+  catalog: CatalogIndex | null = null,
+): RelatedFaq[] {
   const byId = new Map(faqs.map((faq) => [faq.id, faq]));
   const picked = new Map<string, RelatedFaq>();
   for (const name of Array.from(new Set(productNames))) {
-    for (const id of faqIdsForProduct(name, faqs, rules)) {
+    for (const id of faqIdsForProduct(name, faqs, rules, catalog)) {
       const faq = byId.get(id);
       if (!faq) continue;
       const existing = picked.get(id);

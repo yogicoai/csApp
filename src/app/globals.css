@@ -12145,3 +12145,33 @@ button.bd-image {
 .product-faq-list button { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border: 1px solid var(--line, #d5dce4); border-radius: 8px; background: #fff; cursor: pointer; font-size: 12.5px; white-space: nowrap; }
 .product-faq-list button:disabled { opacity: .5; cursor: default; }
 .product-faq-rules h3 { margin: 4px 0 0; font-size: 14px; }
+
+/* 관리자: 제품 이름 골라 넣기 · 낱말마다 걸리는 제품 미리 보기 */
+.keyword-field { display: grid; gap: 8px; }
+.product-picker { display: grid; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcfd; }
+.product-picker-find { display: grid; gap: 8px; }
+.faq-form .product-picker-find .search-field { display: flex; margin-top: 0; min-height: 38px; color: var(--muted); font-weight: 400; }
+.faq-form .product-picker-find .search-field input { border: 0; padding: 8px 0; background: transparent; font-weight: 400; }
+.keyword-preview p.keyword-preview-warning { color: #8a4b00; }
+.product-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.product-chips > small { color: var(--muted); font-size: 12px; }
+.product-chip { display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--foreground); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.product-chip:hover:not(:disabled) { border-color: var(--primary); color: var(--primary-dark); }
+.product-chip:disabled { opacity: 0.45; cursor: default; }
+.product-chip.all { border-style: dashed; border-color: #9fd9e2; background: #f2fbfc; color: var(--primary-dark); }
+.product-chip small { color: var(--muted); font-weight: 500; }
+.keyword-preview { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.keyword-preview li { display: grid; gap: 6px; padding: 8px 10px; border-radius: 8px; background: #fff; border: 1px solid #e8edf2; font-weight: 400; }
+.keyword-preview li.is-warning { border-color: #f6d39a; background: #fffaf2; }
+.keyword-preview-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.keyword-preview-head b { font-size: 13.5px; color: var(--foreground); }
+.keyword-preview-head small { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.keyword-preview li.is-warning .keyword-preview-head small { color: #a15c00; }
+.keyword-preview-head button { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--muted); cursor: pointer; }
+.keyword-preview p { margin: 0; font-size: 12.5px; line-height: 1.55; color: #3a4754; word-break: keep-all; }
+.keyword-preview-similar { display: grid; gap: 6px; }
+.keyword-preview-similar > span { font-size: 12px; font-weight: 600; color: #8a5a00; }
+.product-faq-word { display: grid; gap: 4px; }
+.product-faq-word .product-chip { margin-left: 4px; vertical-align: middle; }
+.form-help.is-warning { color: #a15c00; }
+.form-help.is-warning svg { vertical-align: -1px; }

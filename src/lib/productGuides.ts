@@ -1,7 +1,7 @@
 // 내 제품 맞춤 안내 — 추천 표(ProductGuide) 읽기·맞추기(서버 전용).
 import { z } from "zod";
 import { connectDB } from "@/lib/db";
-import { GUIDE_GRADES, guideMatches } from "@/lib/productGrade";
+import { type CatalogIndex, GUIDE_GRADES, guideMatches } from "@/lib/productGrade";
 import { ProductGuide } from "@/models/ProductGuide";
 
 export type ProductGuideView = {
@@ -58,9 +58,16 @@ export function parseKeywords(value: string | string[]) {
   return Array.from(new Set(list.map((item) => item.trim()).filter(Boolean))).slice(0, 30);
 }
 
-// 상품 글자에 낱말이 들어 있고 등급·구매 후 기간 조건도 맞는 안내만 고른다(monthsSince: 구매 후 개월, 모르면 null).
-export function matchGuides(guides: ProductGuideView[], productText: string, productGrade: string, monthsSince?: number | null) {
-  return guides.filter((guide) => guideMatches(guide, productText, productGrade, monthsSince));
+// 상품 글자에 낱말이 맞고 등급·구매 후 기간 조건도 맞는 안내만 고른다(monthsSince: 구매 후 개월, 모르면 null).
+//  catalog: 제품 이름 목록(없으면 낱말이 들어 있기만 하면 맞음).
+export function matchGuides(
+  guides: ProductGuideView[],
+  productText: string,
+  productGrade: string,
+  monthsSince?: number | null,
+  catalog: CatalogIndex | null = null,
+) {
+  return guides.filter((guide) => guideMatches(guide, productText, productGrade, monthsSince, catalog));
 }
 
 // 관리자 화면에서 받는 안내 한 줄 — 추가할 때는 빈 칸을 기본값으로 채우고,

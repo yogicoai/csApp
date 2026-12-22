@@ -8,11 +8,13 @@ import { type OrderCandidate, searchOrdersByPhone } from "@/lib/cafe24/service";
 import { connectDB } from "@/lib/db";
 import { kstToday, shiftDay } from "@/lib/liveChatHours";
 import { isOnlineDataConfigured, searchOtherChannelOrdersByNameAndPhone } from "@/lib/onlineData";
-import { monthsBetween, productGrade, squash } from "@/lib/productGrade";
+import { type CatalogIndex, monthsBetween, productGrade, squash } from "@/lib/productGrade";
+import { isNonProduct } from "@/lib/productCatalog";
+import { loadCatalogIndex } from "@/lib/productCatalogServer";
 import { type ProductGuideView, listProductGuides, matchGuides } from "@/lib/productGuides";
 import { activeDiscontinued, cleanDiscontinuedText, mentionsDiscontinued, stripDiscontinuedName } from "@/lib/discontinued";
 import { filterFaqsByChannel } from "@/lib/faqVisibility";
-import { type RelatedFaq, relatedFaqsFor } from "@/lib/relatedFaqs";
+import { RELATED_TOTAL, type RelatedFaq, relatedFaqsFor } from "@/lib/relatedFaqs";
 import { listProductFaqRules } from "@/lib/relatedFaqsServer";
 import { getPublishedFaqs } from "@/lib/repositories/faqRepository";
 import { PurchaseLookupFailure } from "@/models/PurchaseLookupFailure";
@@ -218,16 +220,12 @@ export function splitOptionSuffix(text: string) {
   return { name: value, option: "" };
 }
 
-// 제품이 아닌 줄은 목록에서 뺀다 — 쇼핑백·배송비·포장·할인, 그리고 판매 기록의 정산 줄
-// (세일·교환 차액, 매장 계산 실수, 월 합계 'YYYY/MM 계'·총합계, 수선비, 회원가입, 감가상각비).
-const NON_PRODUCT =
-  /부직포백|종이백|타포린백|쇼핑백|delivery\s*charge|배송비|선물\s*포장|box\s*package|박스\s*패키지|기타\s*비용|^\s*할인\s*$|^\s*\(부\)|차액|계산\s*실수|합계|^\s*\d{4}\s*\/\s*\d{1,2}\s*계\s*$|수선비|^\s*회원\s*가입\s*$|감가\s*상각/i;
-export function isNonProduct(name: string) {
-  return NON_PRODUCT.test(name);
-}
+// 제품이 아닌 줄(쇼핑백·배송비·정산 줄 등)은 목록에서 뺀다 — 기준은 제품 이름 목록과 같이 쓴다(productCatalog.ts).
+export { isNonProduct };
 
 // 서버 안에서만 쓰는 제품 한 줄 — day: 구매일(YYYY-MM-DD, 구매 후 기간 조건용),
 // matchText: 추천 안내를 맞출 때 쓰는 원래 상품명·옵션(둘 다 고객에게는 보내지 않는다).
+//  상품명과 옵션은 " | "로 나눠 둔다 — 상품명 끝과 옵션 앞(맥스 + 커버 색상)이 붙어 다른 제품 이름(맥스 커버)으로 읽히지 않게.
 export type ProductEntry = { product: PurchasedProduct; matchText: string; day: string };
 
 // 주문 → 제품 줄(합치기 전). onlineData 는 "상품명(옵션) x수량" 한 줄로 준다 — 수량은 떼고, 옵션은 옵션 칸으로 나눈다.
@@ -245,7 +243,7 @@ export function orderEntries(orders: OrderCandidate[]): ProductEntry[] {
       entries.push({
         // 등급은 홍보 꼬리표를 뗀 상품명·옵션에서 읽는다([프리미엄 특가] 같은 꼬리표에 속지 않게).
         product: { name, option, grade: productGrade(name, option), channel: order.channel, month: day.slice(0, 7), certified: false },
-        matchText: `${original} ${item.option}`,
+        matchText: [original, item.option.trim()].filter(Boolean).join(" | "),
         day,
       });
     }
@@ -254,8 +252,9 @@ export function orderEntries(orders: OrderCandidate[]): ProductEntry[] {
 }
 
 // 판매 기록의 품목명은 "냅 엑스 로고 / NAP X LOGO", 규격은 "다크 그레이 / Dark Grey" 꼴 — 화면에는 한글 쪽만 보인다.
+//  "…플러스/ CATERPILLAR…"처럼 한쪽만 띄어 쓴 것도 나눈다(띄어쓰기 없는 '도서산간/제주도'는 그대로).
 export function koreanPart(text: string) {
-  return text.split(" / ")[0].trim() || text.trim();
+  return text.split(/\s+\/\s*|\s*\/\s+/)[0].trim() || text.trim();
 }
 
 // 판매 기록 거래처명 → 화면 구매처(홈페이지는 자사몰). 자사몰·스마트스토어는 cafe24·onlineData 로 3년치를 이미 찾으므로
@@ -280,7 +279,7 @@ export function salesEntries(records: SalesRecord[]): ProductEntry[] {
           month: record.day.slice(0, 7),
           certified: record.certified,
         },
-        matchText: `${record.productName} ${record.spec}`,
+        matchText: [record.productName, record.spec.trim()].filter(Boolean).join(" | "),
         day: record.day,
       },
     ];
@@ -344,7 +343,8 @@ export function toProducts(orders: OrderCandidate[], records: SalesRecord[] = []
   return collectProducts(orders, records).map((entry) => entry.product);
 }
 
-export function guidesFor(entries: ProductEntry[], guides: ProductGuideView[], today = kstToday()): PurchaseGuide[] {
+// catalog: 제품 이름 목록 — 있으면 '맥스' 안내가 '롤 맥스'·'맥스 커버'에 붙지 않는다(productGrade.ts keywordMatches).
+export function guidesFor(entries: ProductEntry[], guides: ProductGuideView[], today = kstToday(), catalog: CatalogIndex | null = null): PurchaseGuide[] {
   return guides
     .map((guide) => ({
       id: guide.id,
@@ -353,7 +353,7 @@ export function guidesFor(entries: ProductEntry[], guides: ProductGuideView[], t
       products: Array.from(
         new Set(
           entries
-            .filter((entry) => matchGuides([guide], entry.matchText, entry.product.grade, monthsBetween(entry.day, today)).length)
+            .filter((entry) => matchGuides([guide], entry.matchText, entry.product.grade, monthsBetween(entry.day, today), catalog).length)
             .map((entry) => entry.product.name),
         ),
       ),
@@ -386,7 +386,7 @@ export function withoutDiscontinued(entries: ProductEntry[], guides: ProductGuid
 }
 
 // 구매한 제품 관련 자주 묻는 질문 — 자동으로 고른 글 + CS 규칙. 못 불러와도 조회는 그대로 돌려준다.
-async function relatedFaqs(entries: ProductEntry[], channel: string): Promise<RelatedFaq[]> {
+async function relatedFaqs(entries: ProductEntry[], channel: string, catalog: CatalogIndex | null): Promise<RelatedFaq[]> {
   if (!entries.length) return [];
   try {
     const [faqs, rules] = await Promise.all([getPublishedFaqs(), listProductFaqRules()]);
@@ -394,6 +394,8 @@ async function relatedFaqs(entries: ProductEntry[], channel: string): Promise<Re
       entries.map((entry) => entry.product.name),
       filterFaqsByChannel(faqs, channel),
       rules,
+      RELATED_TOTAL,
+      catalog,
     );
   } catch (error) {
     console.error("[purchase-lookup] 관련 FAQ 실패", error instanceof Error ? error.message : error);
@@ -402,12 +404,13 @@ async function relatedFaqs(entries: ProductEntry[], channel: string): Promise<Re
 }
 
 export async function lookupPurchases(name: string, digits: string, channel = "ownmall"): Promise<PurchaseLookupResult> {
-  const [found, allGuides] = await Promise.all([findOrders(name, digits), listProductGuides(true)]);
+  // 제품 이름 목록은 못 읽어도 오류를 내지 않는다(null → 예전처럼 낱말이 들어 있기만 하면 맞춤).
+  const [found, allGuides, catalog] = await Promise.all([findOrders(name, digits), listProductGuides(true), loadCatalogIndex()]);
   const { entries, guides } = withoutDiscontinued(collectProducts(found.orders, found.sales), allGuides);
   return {
     products: entries.map((entry) => entry.product),
-    guides: guidesFor(entries, guides),
-    faqs: await relatedFaqs(entries, channel),
+    guides: guidesFor(entries, guides, kstToday(), catalog),
+    faqs: await relatedFaqs(entries, channel, catalog),
     unavailable: found.unavailable,
   };
 }

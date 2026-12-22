@@ -83,10 +83,86 @@ export function periodLabel(guide: GuideRule) {
   return "";
 }
 
-// 낱말 중 하나가 상품명·옵션에 들어 있고, 등급·구매 후 기간 조건까지 맞으면 true.
-export function guideMatches(guide: GuideRule, productText: string, productGrade: string, monthsSince?: number | null) {
-  const text = squash(productText);
-  const keywordHit = guide.keywords.some((keyword) => squash(keyword) && text.includes(squash(keyword)));
+// ── 제품 이름으로 맞추기 ──────────────────────────────────────────────────────────
+// 제품 이름 목록(판매 기록 품목명, productCatalog.ts)이 있으면 낱말을 '그 제품'으로만 맞춘다.
+//  - 목록에 있는 이름(맥스): 그 이름이 더 긴 다른 제품 이름(롤 맥스·맥스 커버·케어서비스 맥스) 안에만 있으면 맞지 않는다.
+//  - 목록에 없는 낱말(스퀴지보), 끝에 '전체'를 붙인 낱말(맥스 전체): 상품명에 들어 있기만 하면 맞는다.
+//  - 목록이 없으면(불러오지 못함) 예전처럼 들어 있기만 하면 맞는다.
+
+// 홍보 꼬리표 — [증정]·[판매종료]·[무료배송] 같은 것은 이름에서 뺀다. [포켓몬스터] 같은 것은 이름의 한 낱말로 둔다.
+const PROMO_TAG = /증정|사은품|판매\s*종료|단종|특가|할인|한정|리퍼|무료|배송|이벤트|품절|입고|예약|\bbest\b|\bnew\b|\bsale\b|\bhot\b/i;
+// 이름에서 빼는 등급 글자(붙여 써도 뺀다)와, 따로 떨어져 있을 때만 빼는 낱말(브랜드·'프로' 등급·충전재 표시).
+const NAME_GRADE = /프리미엄\s*플러스|프리미엄\s*\+|프리미엄|스탠다드|premium\s*plus|premium\s*\+|premium|standard/gi;
+const NAME_DROP = /^(요기보|yogibo|샐리필|sallyfeel|프로|pro|플러스|plus|epp|hrf)$/i;
+// 이름 조각을 나누는 글자 — 한글/영문 이름(" / "), 상품명과 옵션(" | "), 옵션 칸("색상=그레이").
+const NAME_SPLIT = /[|/,·:=;\n]+/;
+export const ALL_SUFFIX = /\s*전체\s*$/;
+
+// 제품 이름의 낱말 — 조각마다 배열로. 예: "맥스 프리미엄(EPP) / MAX PREMIUM" → [["맥스"], ["MAX"]].
+export function nameParts(text: string): string[][] {
+  return text
+    .replace(/\[([^\]]*)\]|【([^】]*)】/g, (_match, a?: string, b?: string) => {
+      const tag = a ?? b ?? "";
+      return PROMO_TAG.test(tag) ? " " : ` ${tag} `;
+    })
+    .replace(/\([^)]*\)|（[^）]*）/g, " | ")
+    .replace(NAME_GRADE, " ")
+    .split(NAME_SPLIT)
+    .map((segment) => segment.split(/\s+/).filter((word) => word && !NAME_DROP.test(word)))
+    .filter((words) => words.length);
+}
+
+// 비교용 제품 이름 — 띄어쓰기를 없애고 조각은 '|'로 나눈다(조각을 넘는 이름이 생기지 않게).
+export function nameKey(text: string) {
+  return nameParts(text)
+    .map((words) => words.join("").toLowerCase())
+    .join("|");
+}
+
+// 제품 이름 목록을 맞추기 좋게 바꾼 것(productCatalog.ts 의 catalogIndex 로 만든다).
+export type CatalogIndex = {
+  labels: string[]; // 화면에 보일 이름(많이 팔린 순)
+  keys: string[]; // 비교용 이름(nameKey)
+  labelOf: Map<string, string>; // 비교용 이름 → 화면 이름
+  found: Map<string, Set<string>>; // 글마다 찾은 제품(다시 계산하지 않게)
+};
+
+// 글(상품명·옵션)에 '그 제품'으로 들어 있는 목록 이름 — 더 긴 목록 이름 안에 든 짧은 이름(롤 맥스 안의 맥스)은 뺀다.
+export function textProducts(text: string, index: CatalogIndex): Set<string> {
+  const cached = index.found.get(text);
+  if (cached) return cached;
+  const key = nameKey(text);
+  const spots: Array<[number, number, string]> = [];
+  for (const name of index.keys) {
+    for (let at = key.indexOf(name); at >= 0; at = key.indexOf(name, at + 1)) spots.push([at, at + name.length, name]);
+  }
+  const products = new Set<string>();
+  for (const [start, end, name] of spots) {
+    if (!spots.some(([s, e]) => s <= start && e >= end && e - s > end - start)) products.add(name);
+  }
+  if (index.found.size > 5000) index.found.clear();
+  index.found.set(text, products);
+  return products;
+}
+
+// 낱말 하나가 상품명·옵션에 맞는가. 낱말에 등급을 적었으면(맥스 프리미엄) 그 등급 제품에만 맞는다.
+//  grade: 그 제품의 등급(모르면 글에서 읽는다).
+export function keywordMatches(keyword: string, text: string, index: CatalogIndex | null, grade?: string) {
+  const all = ALL_SUFFIX.test(keyword);
+  const word = keyword.replace(ALL_SUFFIX, "").trim();
+  const raw = squash(word);
+  if (!raw) return false;
+  const base = nameKey(word);
+  const wanted = writtenGrade(word);
+  const gradeOk = () => !wanted || (grade ?? productGrade(text)) === wanted;
+  if (index && !all && base && index.labelOf.has(base)) return textProducts(text, index).has(base) && gradeOk();
+  if (squash(text).includes(raw)) return true;
+  return Boolean(base) && !base.includes("|") && nameKey(text).includes(base) && gradeOk();
+}
+
+// 낱말 중 하나가 상품명·옵션에 맞고(keywordMatches), 등급·구매 후 기간 조건까지 맞으면 true.
+export function guideMatches(guide: GuideRule, productText: string, productGrade: string, monthsSince?: number | null, catalog: CatalogIndex | null = null) {
+  const keywordHit = guide.keywords.some((keyword) => keywordMatches(keyword, productText, catalog, productGrade));
   if (!keywordHit) return false;
   // 예전에 저장된 "none"(등급 표시 없음)은 이제 스탠다드와 같다.
   const want = guide.grade === "none" ? "스탠다드" : (guide.grade ?? "");

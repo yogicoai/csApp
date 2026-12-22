@@ -1,16 +1,21 @@
 "use client";
 
-import { HelpCircle, Loader2, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { AlertTriangle, HelpCircle, Loader2, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { keywordModeText } from "@/components/ProductKeywordPicker";
+import { catalogIndex, previewKeyword, productLabelsIn } from "@/lib/productCatalog";
 import { autoFaqIds, RELATED_PER_PRODUCT, type RelatedFaqRule, rulesFor } from "@/lib/relatedFaqs";
-import { squash } from "@/lib/productGrade";
+import { keywordMatches, squash } from "@/lib/productGrade";
 
 export type AdminFaqOption = { id: string; question: string; answer: string; category: string; keywords: string[] };
 type Rule = RelatedFaqRule & { id: string };
+const NO_CATALOG: string[] = [];
+const CATALOG_LIST_ID = "product-faq-catalog-names";
 
 // 관리자 — '구매하신 제품 관련 자주 묻는 질문'.
 // 제품 이름을 넣으면 자동으로 고른 FAQ 를 보여 주고, [빼기]·[추가]로 CS 규칙(낱말 → 추가·빼기)을 바로 저장한다.
-export function AdminProductFaqRules({ faqs, initialRules }: { faqs: AdminFaqOption[]; initialRules: Rule[] }) {
+//  catalog: 판매 기록 제품 이름 — 입력 칸 자동 완성, 규칙 낱말 기본값(그 제품 이름), 규칙이 붙는 제품 미리 보기에 쓴다.
+export function AdminProductFaqRules({ faqs, initialRules, catalog = NO_CATALOG }: { faqs: AdminFaqOption[]; initialRules: Rule[]; catalog?: string[] }) {
   const [rules, setRules] = useState<Rule[]>(initialRules);
   const [product, setProduct] = useState("");
   const [wordInput, setWordInput] = useState("");
@@ -18,12 +23,16 @@ export function AdminProductFaqRules({ faqs, initialRules }: { faqs: AdminFaqOpt
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
+  const index = useMemo(() => catalogIndex(catalog), [catalog]);
   const byId = useMemo(() => new Map(faqs.map((faq) => [faq.id, faq])), [faqs]);
   const auto = useMemo(() => (product.trim() ? autoFaqIds(product, faqs, RELATED_PER_PRODUCT + 5) : { word: "", ids: [] }), [product, faqs]);
-  // 규칙을 붙일 낱말 — 직접 고치지 않았으면 자동으로 찾은 낱말.
-  const word = (wordInput || auto.word || product).trim();
+  // 규칙을 붙일 낱말 — 직접 고치지 않았으면 그 제품 이름(판매 기록 목록에서 읽음), 없으면 자동으로 찾은 낱말.
+  const named = index && product.trim() ? (productLabelsIn(product, index)[0] ?? "") : "";
+  const word = (wordInput || named || auto.word || product).trim();
   const current = rules.find((rule) => squash(rule.word) === squash(word));
-  const applied = product.trim() ? rulesFor(product, rules) : [];
+  const applied = product.trim() ? rulesFor(product, rules, index) : [];
+  const wordPreview = index && word ? previewKeyword(word, index) : null;
+  const wordMissesProduct = Boolean(product.trim() && word && !keywordMatches(word, product, index));
   const hidden = new Set(applied.flatMap((rule) => rule.hide));
   const added = applied.flatMap((rule) => rule.add);
   const autoShown = auto.ids.filter((id) => !hidden.has(id) && !added.includes(id)).slice(0, RELATED_PER_PRODUCT);
@@ -114,6 +123,7 @@ export function AdminProductFaqRules({ faqs, initialRules }: { faqs: AdminFaqOpt
           <input
             value={product}
             maxLength={80}
+            list={index ? CATALOG_LIST_ID : undefined}
             onChange={(event) => {
               setProduct(event.target.value);
               setWordInput("");
@@ -124,12 +134,49 @@ export function AdminProductFaqRules({ faqs, initialRules }: { faqs: AdminFaqOpt
         </label>
         <label>
           규칙을 붙일 낱말
-          <input value={wordInput || auto.word || ""} maxLength={40} onChange={(event) => setWordInput(event.target.value)} placeholder="예: 롤 맥스" />
+          <input
+            value={wordInput || named || auto.word || ""}
+            maxLength={40}
+            list={index ? CATALOG_LIST_ID : undefined}
+            onChange={(event) => setWordInput(event.target.value)}
+            placeholder="예: 롤 맥스"
+          />
         </label>
       </div>
-      {product.trim() && (
-        <p className="form-help">
-          상품명에 &lsquo;{word}&rsquo;가 들어간 제품 모두에 적용돼요. 더 좁히려면 낱말을 길게(예: &lsquo;롤 맥스&rsquo;), 넓히려면 짧게 고쳐 주세요.
+      {index && (
+        <datalist id={CATALOG_LIST_ID}>
+          {index.labels.map((label) => (
+            <option key={label} value={label} />
+          ))}
+        </datalist>
+      )}
+      {product.trim() &&
+        (wordPreview ? (
+          <div className="product-faq-word">
+            <p className={wordPreview.mode === "none" ? "form-help is-warning" : "form-help"}>
+              &lsquo;{word}&rsquo; 규칙 — {keywordModeText(wordPreview)}
+              {wordPreview.mode !== "none" &&
+                `: ${wordPreview.matched.slice(0, 8).join(", ")}${wordPreview.matched.length > 8 ? ` 외 ${wordPreview.matched.length - 8}개` : ""}`}
+            </p>
+            {wordPreview.similar.length > 0 && (
+              <p className="form-help">
+                빠지는 비슷한 제품: {wordPreview.similar.slice(0, 8).join(", ")}
+                {wordPreview.similar.length > 8 && ` 외 ${wordPreview.similar.length - 8}개`}{" "}
+                <button type="button" className="product-chip all" onClick={() => setWordInput(`${wordPreview.word} 전체`)}>
+                  ‘{wordPreview.word}’ 들어간 제품 전체로
+                </button>
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="form-help">
+            상품명에 &lsquo;{word}&rsquo;가 들어간 제품 모두에 적용돼요. 더 좁히려면 낱말을 길게(예: &lsquo;롤 맥스&rsquo;), 넓히려면 짧게 고쳐 주세요.
+          </p>
+        ))}
+      {wordMissesProduct && (
+        <p className="form-help is-warning">
+          <AlertTriangle size={12} aria-hidden="true" /> &lsquo;{word}&rsquo; 규칙은 지금 확인 중인 &lsquo;{product.trim()}&rsquo;에는 붙지 않아요. 규칙을 저장해도
+          아래 목록에는 반영되지 않아요.
         </p>
       )}
 

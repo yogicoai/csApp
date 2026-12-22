@@ -2,13 +2,15 @@
 
 import { ImagePlus, Loader2, PackageSearch, Pencil, Plus, Trash2 } from "lucide-react";
 import { type DiscontinuedItem, mentionsDiscontinued } from "@/lib/discontinued";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AnswerMediaPicker, mediaLine } from "@/components/AnswerMediaPicker";
 import { AnswerVideoButton, useAnswerVideoUpload } from "@/components/AnswerVideoUpload";
 import { ProductGuideHelp } from "@/components/ProductGuideHelp";
+import { ProductKeywordPicker } from "@/components/ProductKeywordPicker";
 import { RichAnswer } from "@/components/RichAnswer";
 import { uploadAnswerImage } from "@/lib/answerImageUpload";
 import { imageFilesOf } from "@/lib/imagePrep";
+import { catalogIndex, productLabelsIn } from "@/lib/productCatalog";
 import {
   GUIDE_GRADE_LABEL,
   GUIDE_GRADES,
@@ -47,6 +49,8 @@ type Form = {
 };
 const EMPTY: Form = { id: "", title: "", keywords: "", grade: "", minMonths: "", maxMonths: "", answer: "", order: "0", active: true };
 
+const NO_CATALOG: string[] = [];
+
 const gradeLabel = (grade: string) => (grade === "none" ? "스탠다드" : (GUIDE_GRADE_LABEL[grade as GuideGrade] ?? grade));
 
 // 브라우저 기준 오늘(YYYY-MM-DD) — 미리 맞춰 보기에서 '구매 후 몇 개월'을 셀 때만 쓴다.
@@ -56,15 +60,19 @@ function todayDay() {
 }
 
 // 내 제품 맞춤 안내 — CS 가 '제품·등급별 추천 표'를 채운다.
-// 고객이 이름+번호로 찾은 구매 제품의 상품명·옵션에 낱말이 들어 있으면 그 안내가 보인다.
+// 고객이 이름+번호로 찾은 구매 제품의 상품명·옵션에 낱말이 맞으면 그 안내가 보인다.
+//  catalog: 판매 기록 제품 이름(많이 팔린 순) — 낱말을 골라 넣고, 낱말마다 걸리는 제품을 미리 본다. 비면 직접 입력만.
 export function AdminProductGuideManager({
   initialGuides,
   discontinued = [],
+  catalog = NO_CATALOG,
 }: {
   initialGuides: GuideRow[];
   // 서버에서 정한 판매 종료 목록 — 그날부터 등급 선택지에서 숨긴다(브라우저 날짜와 어긋나지 않게).
   discontinued?: DiscontinuedItem[];
+  catalog?: string[];
 }) {
+  const index = useMemo(() => catalogIndex(catalog), [catalog]);
   const [guides, setGuides] = useState(initialGuides);
   const [form, setForm] = useState<Form>(EMPTY);
   const [message, setMessage] = useState("");
@@ -86,7 +94,8 @@ export function AdminProductGuideManager({
   const testWritten = writtenGrade(testText);
   const testGrade = productGrade(testText);
   const testMonths = testText.trim() && testMonth ? monthsBetween(`${testMonth}-01`, todayDay()) : undefined;
-  const testHits = testText.trim() ? sorted.filter((guide) => guide.active && guideMatches(guide, testText, testGrade, testMonths)) : [];
+  const testHits = testText.trim() ? sorted.filter((guide) => guide.active && guideMatches(guide, testText, testGrade, testMonths, index)) : [];
+  const testProducts = index && testText.trim() ? productLabelsIn(testText, index) : [];
   const hasPeriodGuide = sorted.some((guide) => guide.active && (guide.minMonths || guide.maxMonths));
 
   async function save(event: React.FormEvent) {
@@ -181,11 +190,21 @@ export function AdminProductGuideManager({
             제목 (고객에게 보이는 제목)
             <input value={form.title} maxLength={80} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="예: 맥스 스탠다드 — 리필비즈·커버 안내" />
           </label>
-          <label>
-            상품명에서 찾을 낱말 (쉼표로 구분)
-            <input value={form.keywords} onChange={(event) => setForm({ ...form, keywords: event.target.value })} placeholder="예: 맥스, Max" />
-            <span className="form-help">구매한 상품명·옵션에 이 낱말 중 하나라도 들어 있으면 보여요. 띄어쓰기·대소문자는 무시해요.</span>
-          </label>
+          <div className="keyword-field">
+            <label>
+              상품명에서 찾을 낱말 (쉼표로 구분)
+              <input value={form.keywords} onChange={(event) => setForm({ ...form, keywords: event.target.value })} placeholder="예: 맥스, 미디" />
+            </label>
+            {index ? (
+              <ProductKeywordPicker index={index} value={form.keywords} onChange={(keywords) => setForm((current) => ({ ...current, keywords }))} />
+            ) : (
+              <span className="form-help">판매 기록 제품 이름 목록을 불러오지 못했어요. 낱말을 직접 적어 주세요 — 지금은 상품명에 들어 있기만 하면 맞아요.</span>
+            )}
+            <span className="form-help">
+              낱말 중 하나라도 구매한 상품명·옵션에 맞으면 보여요. 목록에 있는 제품 이름(예: 맥스)은 <b>그 제품에만</b> 맞아요 — 롤 맥스·맥스 커버처럼 다른
+              제품 이름 안에 든 경우는 빠져요. 이름이 들어간 제품 모두에 보이려면 &lsquo;맥스 전체&rsquo;처럼 적어 주세요. 띄어쓰기·대소문자는 무시해요.
+            </span>
+          </div>
           <label>
             등급
             <select value={form.grade} onChange={(event) => setForm({ ...form, grade: event.target.value as GuideGrade })}>
@@ -311,6 +330,7 @@ export function AdminProductGuideManager({
           />
           {testText.trim() && (
             <span className="form-help">
+              {testProducts.length > 0 && `읽은 제품: ${testProducts.join(", ")} · `}
               읽은 등급:{" "}
               {testWritten ||
                 (testGrade ? "스탠다드(상품명에 등급이 없어 스탠다드로 봄)" : "없음(스퀴지보·메이트·커버 같은 제품은 등급을 보지 않음)")}
