@@ -1,68 +1,77 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isCafe24Configured } from "@/lib/cafe24/api";
-import { getRecentOrdersWithShipments, getShipmentDetail } from "@/lib/cafe24/service";
+import { DELIVERY_DAYS, memberDeliveryStatuses, verifiedDeliveries } from "@/lib/deliveryLookup";
+import { getClientIp } from "@/lib/ipBlock";
+import { isPhoneDigits, phoneDigits } from "@/lib/phone";
+import { isLookupLocked, recordLookupFailure } from "@/lib/purchaseLookup";
 
-// 자사몰(ownmall) 채널에서 iframe embed 된 자식 페이지가 호출한다.
-// 부모 페이지(cafe24 자사몰)가 postMessage 로 넘긴 memberId 를 body 로 그대로 전달.
-// - memberId 만 있으면 최근 14일 주문 + 각 주문의 배송 상태를 반환
-// - orderId 가 지정되면 그 주문의 배송 상세만 조회
-// 인증은 cafe24 admin API 를 서버에서 대신 호출하는 구조이므로 클라이언트에 토큰이 노출되지 않는다.
+export const dynamic = "force-dynamic";
 
-const requestSchema = z.object({
-  memberId: z.string().trim().min(1).max(80).optional(),
-  orderId: z
-    .string()
-    .trim()
-    .regex(/^\d{8}-\d{7}$/, "주문번호 형식은 YYYYMMDD-XXXXXXX 입니다.")
-    .optional(),
-}).refine((data) => data.memberId || data.orderId, {
-  message: "memberId 또는 orderId 중 하나는 필요합니다.",
+// 셀프가이드 '실시간 배송조회'(자사몰 iframe).
+//  · { memberId }    → 최근 14일 주문의 주문일·배송 상태·상품 수
+//  · { name, phone } → 주문자(또는 받는 분) 이름과 휴대폰 번호가 둘 다 맞는 최근 14일 주문의 주문번호·상품명·송장 번호
+//    틀린 시도는 '내 제품 찾기'와 같은 기록에 세어, 1시간 안에 같은 IP·같은 번호로 5번 틀리면 잠시 막는다.
+const schema = z.object({
+  memberId: z.string().trim().max(80).optional(),
+  name: z.string().trim().max(30).optional(),
+  phone: z.string().trim().max(20).optional(),
 });
+
+const NOT_FOUND = `입력한 이름과 휴대폰 번호가 모두 같은 최근 ${DELIVERY_DAYS}일 자사몰 주문을 찾지 못했어요. 주문할 때 적은 이름·번호인지 확인해 주세요.`;
+const LOCKED = "여러 번 맞지 않아 잠시 조회를 막았어요. 1시간 뒤에 다시 해 주세요.";
+const UNAVAILABLE = "지금은 이름·번호로 확인할 수 없어요. 아래 주문조회 화면에서 확인해 주세요.";
+const NO_STORE = { "Cache-Control": "no-store" };
+
+// 회원 ID 조회 횟수 제한(서버 한 대 기준의 가벼운 제한).
+const MEMBER_WINDOW_MS = 10 * 60_000;
+const MEMBER_MAX = 30;
+const memberHits = new Map<string, number[]>();
+function memberLimited(ip: string) {
+  if (!ip) return false;
+  const now = Date.now();
+  const hits = (memberHits.get(ip) ?? []).filter((at) => now - at < MEMBER_WINDOW_MS);
+  const limited = hits.length >= MEMBER_MAX;
+  if (!limited) hits.push(now);
+  if (memberHits.size > 5000) memberHits.clear();
+  memberHits.set(ip, hits);
+  return limited;
+}
 
 export async function POST(request: Request) {
   if (!isCafe24Configured()) {
-    return NextResponse.json(
-      { error: "Cafe24 연동이 설정되어 있지 않습니다. 관리자에게 문의해 주세요." },
-      { status: 503 },
-    );
+    return NextResponse.json({ error: "Cafe24 연동이 설정되어 있지 않습니다. 관리자에게 문의해 주세요." }, { status: 503 });
   }
 
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return NextResponse.json({ error: "잘못된 요청 본문(JSON 파싱 실패)" }, { status: 400 });
-  }
-
-  const parsed = requestSchema.safeParse(payload);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "유효하지 않은 요청", issues: parsed.error.flatten() },
-      { status: 400 },
-    );
-  }
-
-  const { memberId, orderId } = parsed.data;
+  const parsed = schema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "잘못된 요청이에요." }, { status: 400 });
+  const { memberId, name, phone } = parsed.data;
+  const ip = getClientIp(request);
 
   try {
-    if (orderId) {
-      const shipment = await getShipmentDetail(orderId);
-      if (!shipment) {
-        return NextResponse.json({ error: "해당 주문번호의 배송 정보를 찾을 수 없습니다." }, { status: 404 });
+    if (name || phone) {
+      const digits = phoneDigits(phone);
+      if (!name || name.length < 2 || !/^01\d{8,9}$/.test(digits) || !isPhoneDigits(digits)) {
+        return NextResponse.json({ error: "주문자 이름과 휴대폰 번호(010으로 시작)를 정확히 넣어 주세요." }, { status: 400 });
       }
-      return NextResponse.json({ mode: "order", shipment });
+      if (await isLookupLocked(ip, digits)) return NextResponse.json({ error: LOCKED }, { status: 429 });
+      const orders = await verifiedDeliveries(name, digits);
+      if (!orders) return NextResponse.json({ error: UNAVAILABLE }, { status: 503 });
+      if (!orders.length) {
+        await recordLookupFailure(ip, digits);
+        return NextResponse.json({ error: NOT_FOUND, notFound: true }, { status: 404 });
+      }
+      return NextResponse.json({ mode: "verified", orders }, { headers: NO_STORE });
     }
 
-    // memberId 기반 조회
-    const orders = await getRecentOrdersWithShipments(memberId!);
-    return NextResponse.json({ mode: "member", memberId, orders });
+    if (!memberId) return NextResponse.json({ error: "로그인한 회원 정보가 없어요." }, { status: 400 });
+    if (memberLimited(ip)) {
+      return NextResponse.json({ error: "조회가 너무 잦아요. 잠시 뒤 다시 해 주세요." }, { status: 429 });
+    }
+    const orders = await memberDeliveryStatuses(memberId);
+    return NextResponse.json({ mode: "member", orders }, { headers: NO_STORE });
   } catch (error) {
-    console.error("[api/cafe24/shipment] 조회 실패", error);
-    const message = error instanceof Error ? error.message : "알 수 없는 오류";
-    return NextResponse.json(
-      { error: "배송 조회 중 오류가 발생했습니다.", detail: message.slice(0, 300) },
-      { status: 502 },
-    );
+    console.error("[api/cafe24/shipment] 조회 실패", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "배송 조회 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요." }, { status: 502 });
   }
 }
