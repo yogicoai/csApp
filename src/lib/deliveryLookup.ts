@@ -1,6 +1,7 @@
 // 셀프가이드 '실시간 배송조회'(자사몰) — 서버 전용.
 //  · 회원 ID 로는 최근 주문의 주문일·배송 상태·상품 수만 돌려준다(주문번호·상품명·송장 번호 없음).
-//  · 주문자(또는 받는 분) 이름과 휴대폰 번호가 둘 다 맞는 주문에만 주문번호·상품명·송장 번호를 돌려준다
+//  · cafe24 서명으로 확인한 로그인 회원(lib/cafe24/memberToken)에게는 그 회원 주문의 주문번호·상품명·송장 번호까지.
+//  · 주문자(또는 받는 분) 이름과 휴대폰 번호가 둘 다 맞는 주문에도 주문번호·상품명·송장 번호를 돌려준다
 //    (내 제품 찾기와 같은 확인 — 틀린 시도도 같은 기록에 센다, api/cafe24/shipment).
 //  결제 금액·이름·번호 같은 다른 주문 정보는 어느 쪽에도 넣지 않는다.
 import {
@@ -58,6 +59,12 @@ export function toDeliveryDetail(order: OrderCandidate): DeliveryDetail {
 // 회원 ID 로 — 배송 상태만
 export async function memberDeliveryStatuses(memberId: string): Promise<DeliveryStatus[]> {
   return newestOrders(await getMemberOrdersForLookup(memberId, DELIVERY_DAYS)).map(toDeliveryStatus);
+}
+
+// 서명으로 확인한 로그인 회원 — 그 회원의 주문을 송장까지
+export async function memberDeliveries(memberId: string): Promise<DeliveryDetail[]> {
+  const orders = newestOrders(await getMemberOrdersForLookup(memberId, DELIVERY_DAYS));
+  return (await attachLookupShipments(orders)).map(toDeliveryDetail);
 }
 
 // 이름 + 휴대폰 번호로 — 둘 다 맞는 주문만 송장까지. null: 자사몰이 휴대폰 번호 검색을 받지 않아 확인할 수 없음.

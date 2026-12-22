@@ -5,7 +5,7 @@ import { type FormEvent, useEffect, useState, useSyncExternalStore } from "react
 
 // 회원 ID 로 본 배송 상태 — 주문번호·상품명·송장 번호는 오지 않는다(api/cafe24/shipment).
 type StatusRow = { orderDate: string; status: string; itemCount: number };
-// 주문자(또는 받는 분) 이름과 휴대폰 번호가 둘 다 맞은 주문
+// cafe24 서명으로 확인한 로그인 회원의 주문, 또는 주문자(또는 받는 분) 이름과 휴대폰 번호가 둘 다 맞은 주문
 type DetailRow = StatusRow & {
   orderId: string;
   itemName: string;
@@ -16,6 +16,9 @@ type DetailRow = StatusRow & {
 
 type Props = {
   memberId: string;
+  // 그 회원이 맞다는 cafe24 서명(chatbot.js → cs:member). 서버가 확인하면 이름·번호 확인 없이 송장까지 보여 준다.
+  memberToken?: string;
+  onMemberTokenExpired?: () => void;
 };
 
 // 자사몰(cafe24 mall) 로그인·주문조회 페이지. 단독 접속(콜 URL 등) 사용자는 이 곳으로 직접 이동한다.
@@ -46,39 +49,45 @@ function statusTone(status: string) {
   return "";
 }
 
-async function fetchStatuses(memberId: string): Promise<{ orders?: StatusRow[]; error?: string }> {
+type Loaded = { orders?: StatusRow[]; details?: DetailRow[]; error?: string; expired?: boolean };
+
+async function fetchStatuses(memberId: string, memberToken: string): Promise<Loaded> {
   try {
     const response = await fetch("/api/cafe24/shipment", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ memberId }),
+      body: JSON.stringify(memberToken ? { memberId, memberToken } : { memberId }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) return { error: data.error ?? `조회에 실패했습니다 (상태 ${response.status})` };
-    return { orders: Array.isArray(data.orders) ? data.orders : [] };
+    const rows = Array.isArray(data.orders) ? data.orders : [];
+    if (data.mode === "member-verified") return { details: rows };
+    return { orders: rows, expired: data.memberToken === "expired" };
   } catch {
     return { error: "배송 조회 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요." };
   }
 }
 
-export function DeliveryInquiry({ memberId }: Props) {
+export function DeliveryInquiry({ memberId, memberToken = "", onMemberTokenExpired }: Props) {
   const isEmbedded = useSyncExternalStore(noSubscribe, readEmbedded, () => true);
   const [attempt, setAttempt] = useState(0);
-  const [loaded, setLoaded] = useState<{ key: string; orders?: StatusRow[]; error?: string } | null>(null);
+  const [loaded, setLoaded] = useState<({ key: string } & Loaded) | null>(null);
   // 이름·번호로 확인한 결과는 그 회원 ID 화면에서만 쓴다(로그아웃·다른 회원이면 다시 확인).
   const [verified, setVerified] = useState<{ memberId: string; orders: DetailRow[] } | null>(null);
-  const loadKey = `${memberId}#${attempt}`;
+  const loadKey = `${memberId}#${memberToken}#${attempt}`;
 
   useEffect(() => {
     if (!memberId) return;
     let cancelled = false;
-    void fetchStatuses(memberId).then((result) => {
-      if (!cancelled) setLoaded({ key: loadKey, ...result });
+    void fetchStatuses(memberId, memberToken).then((result) => {
+      if (cancelled) return;
+      setLoaded({ key: loadKey, ...result });
+      if (result.expired) onMemberTokenExpired?.();
     });
     return () => {
       cancelled = true;
     };
-  }, [memberId, loadKey]);
+  }, [memberId, memberToken, loadKey, onMemberTokenExpired]);
 
   function handleLogin() {
     if (typeof window === "undefined") return;
@@ -140,6 +149,21 @@ export function DeliveryInquiry({ memberId }: Props) {
         </button>
       </div>
     );
+  }
+
+  if (loaded.details) {
+    if (!loaded.details.length) {
+      return (
+        <div className="delivery-inquiry delivery-empty">
+          <div className="delivery-empty-icon">
+            <Package size={28} />
+          </div>
+          <h3>최근 배송 내역이 없어요</h3>
+          <p>최근 14일간의 주문·배송 내역이 표시됩니다.</p>
+        </div>
+      );
+    }
+    return <DeliveryDetails orders={loaded.details} badge="로그인 확인됨" />;
   }
 
   const orders = loaded.orders ?? [];
@@ -263,14 +287,14 @@ function DeliveryVerify({ onVerified }: { onVerified: (orders: DetailRow[]) => v
   );
 }
 
-function DeliveryDetails({ orders }: { orders: DetailRow[] }) {
+function DeliveryDetails({ orders, badge = "본인 확인됨" }: { orders: DetailRow[]; badge?: string }) {
   return (
     <div className="delivery-inquiry">
       <div className="delivery-head">
         <Truck size={18} />
         <h3>최근 배송 내역</h3>
         <span className="delivery-verified">
-          <ShieldCheck size={13} aria-hidden="true" /> 본인 확인됨
+          <ShieldCheck size={13} aria-hidden="true" /> {badge}
         </span>
       </div>
       <ul className="delivery-list">

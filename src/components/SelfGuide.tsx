@@ -18,7 +18,7 @@ import {
   Truck,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DeliveryInquiry } from "@/components/DeliveryInquiry";
 import { MyProductGuide } from "@/components/MyProductGuide";
 import {
@@ -89,6 +89,9 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
   // cafe24 자사몰의 부모 페이지가 postMessage 로 넘겨주는 memberId.
   // 배송문의 카테고리에서 사용되며, ownmall 채널일 때만 리스너를 켠다.
   const [memberId, setMemberId] = useState("");
+  // 그 회원이 맞다는 cafe24 서명(chatbot.js 가 CAFE24API.getEncryptedMemberId 로 받아 cs:member 에 실어 보냄).
+  // 서버가 확인하면 '내 제품 맞춤 안내'·'실시간 배송조회'를 이름·번호 입력 없이 보여 준다. 주소(?mid=)로는 받지 않는다.
+  const [memberToken, setMemberToken] = useState("");
   // 배송문의 화면에서 "실시간 배송조회" CTA 를 눌렀을 때만 cafe24 조회 패널을 연다.
   // (기본은 일반 FAQ 목록을 그대로 노출)
   const [showDeliveryLookup, setShowDeliveryLookup] = useState(false);
@@ -193,8 +196,10 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
       if (data.type === "cs:member" && typeof data.memberId === "string") {
         const next = data.memberId.trim();
         if (next) setMemberId(next);
+        if (typeof data.memberToken === "string" && data.memberToken.length <= 4096) setMemberToken(data.memberToken.trim());
       } else if (data.type === "cs:logout") {
         setMemberId("");
+        setMemberToken("");
       }
     }
 
@@ -203,6 +208,16 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
     window.parent?.postMessage({ type: "cs:ready" }, "*");
     return () => window.removeEventListener("message", onMessage);
   }, [isOwnmall]);
+
+  // 서버가 서명이 오래됐다고 하면 부모(chatbot.js)에게 새 서명을 달라고 한다 — 1분에 한 번까지.
+  const lastTokenAsk = useRef(0);
+  const requestMemberToken = useCallback(() => {
+    if (typeof window === "undefined" || window.parent === window) return;
+    const now = Date.now();
+    if (now - lastTokenAsk.current < 60_000) return;
+    lastTokenAsk.current = now;
+    window.parent.postMessage({ type: "cs:need-member-token" }, "*");
+  }, []);
 
   // iframe 높이 자동조정: 콘텐츠 실제 높이를 측정해 부모에게 알린다.
   // 부모는 cs:height 를 받아 iframe.style.height 를 갱신 → 스크롤/잘림 없이 딱 맞게 늘어남.
@@ -671,7 +686,13 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
               {renderAiAnswer("ai-start")}
             </div>
 
-            <MyProductGuide channel={channel} onFaqOpen={(faqId) => logEvent("question_view", { faqId, metadata: { from: "my_product" } })} />
+            <MyProductGuide
+              channel={channel}
+              memberId={isOwnmall ? memberId : ""}
+              memberToken={isOwnmall ? memberToken : ""}
+              onMemberTokenExpired={requestMemberToken}
+              onFaqOpen={(faqId) => logEvent("question_view", { faqId, metadata: { from: "my_product" } })}
+            />
 
             <div className="browse-block">
               <div className="step-title compact-title">
@@ -703,7 +724,7 @@ export function SelfGuide({ channel, channelCopy, faqs }: SelfGuideProps) {
             <div className="step-title">
               <h2>배송 상태를 확인해 드릴게요</h2>
             </div>
-            <DeliveryInquiry memberId={memberId} />
+            <DeliveryInquiry memberId={memberId} memberToken={memberToken} onMemberTokenExpired={requestMemberToken} />
           </div>
         )}
 

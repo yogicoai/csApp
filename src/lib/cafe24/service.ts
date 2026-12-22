@@ -354,6 +354,45 @@ export async function searchOrdersByPhone(digits: string, from: string, to: stri
   };
 }
 
+// 로그인 회원의 주문(주문일 범위, 한 번에 3개월까지) — 내 제품 찾기(회원 확인)용.
+// 주문자 이름·휴대폰(contacts)도 함께 돌려준다 — 다른 판매처를 찾을 때만 서버 안에서 쓰고 화면에는 보내지 않는다.
+export async function searchOrdersByMember(memberId: string, from: string, to: string) {
+  const orders = await withEmbedFallback(async (embed) => {
+    const response = await cafe24Request<{ orders?: Cafe24Order[] }>("/api/v2/admin/orders", {
+      params: { shop_no: 1, member_id: memberId, start_date: from, end_date: to, date_type: "order_date", limit: 100, embed },
+    });
+    return response.orders ?? [];
+  });
+  // 응답에 회원 아이디가 있으면 한 번 더 맞춰 본다(다른 회원 주문이 섞이지 않게).
+  const own = orders.filter((order) => !order.member_id || order.member_id === memberId);
+  return {
+    orders: own.map((order) => toCandidate(order, ["member"])),
+    contacts: own
+      .map((order) => ({
+        name: (order.buyer?.name || order.billing_name || "").trim(),
+        digits: phoneDigits(order.buyer?.cellphone || order.buyer?.phone),
+        orderDate: order.order_date ?? "",
+      }))
+      .filter((contact) => contact.name && contact.digits),
+  };
+}
+
+// 회원 정보의 이름·휴대폰 — 개인정보 조회 권한이 없거나 못 찾으면 null(그럴 땐 회원 주문의 주문자 연락처를 쓴다).
+export async function getMemberContact(memberId: string): Promise<{ name: string; digits: string } | null> {
+  try {
+    const response = await cafe24Request<{ customersprivacy?: Array<{ member_id?: string; name?: string; cellphone?: string }> }>(
+      "/api/v2/admin/customersprivacy",
+      { params: { shop_no: 1, member_id: memberId } },
+    );
+    const person = (response.customersprivacy ?? []).find((customer) => customer.member_id === memberId);
+    const digits = phoneDigits(person?.cellphone);
+    return person?.name?.trim() && /^01\d{8,9}$/.test(digits) ? { name: person.name.trim(), digits } : null;
+  } catch (error) {
+    if (error instanceof Cafe24ApiError && [400, 403, 404, 422].includes(error.status)) return null;
+    throw error;
+  }
+}
+
 // 회원의 최근 주문(고객 조회용) — 배송 정보는 붙이지 않는다(합친 뒤 attachLookupShipments 로).
 export async function getMemberOrdersForLookup(memberId: string, days = 90) {
   return (await getRecentOrders(memberId, days)).map((order) => toCandidate(order, ["member"]));

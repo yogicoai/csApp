@@ -1,10 +1,11 @@
 // 내 제품 찾기 — 고객이 넣은 이름 + 휴대폰 번호가 같은 주문의 주문자(또는 받는 분)와 둘 다 맞을 때만
 // 최근 3년 구매 제품을 찾는다(서버 전용). 고객에게는 제품명·옵션·등급(상품명에서 읽음)·구매처·구매 연월·정품 인증 여부만 돌려준다.
 //  찾는 곳: 자사몰(cafe24) · 스마트스토어·매장 택배(onlineData) · 매장·기타 판매처(admichat 판매 기록, 정품 인증 포함)
+//  cafe24 서명으로 확인한 로그인 회원은 이름·번호 없이 — 자사몰은 회원 주문으로, 다른 곳은 회원 연락처로(lookupMemberPurchases).
 import { createHash } from "node:crypto";
 import { findSalesRecords, isSalesRecordConfigured, type SalesRecord } from "@/lib/admichatSales";
 import { isCafe24Configured } from "@/lib/cafe24/api";
-import { type OrderCandidate, searchOrdersByPhone } from "@/lib/cafe24/service";
+import { type OrderCandidate, getMemberContact, searchOrdersByMember, searchOrdersByPhone } from "@/lib/cafe24/service";
 import { connectDB } from "@/lib/db";
 import { kstToday, shiftDay } from "@/lib/liveChatHours";
 import { isOnlineDataConfigured, searchOtherChannelOrdersByNameAndPhone } from "@/lib/onlineData";
@@ -109,7 +110,8 @@ export function maskedNameMatches(masked: string, name: string) {
   return /^[^*]\*+$/.test(shown) && shown[0] === want[0] && shown.length >= Math.min(want.length, 4);
 }
 
-async function findOrders(name: string, digits: string) {
+// mall: false 면 자사몰 번호 검색은 건너뛴다(회원 확인 조회는 자사몰을 회원 주문으로 따로 찾는다).
+async function findOrders(name: string, digits: string, { mall = true }: { mall?: boolean } = {}) {
   const today = kstToday();
   const orders: OrderCandidate[] = []; // 자사몰(cafe24) — 번호가 맞은 쪽 이름을 여기서 맞춘다
   const otherOrders: OrderCandidate[] = []; // 스마트스토어·매장 택배(onlineData) — 이름이 가려져 온다
@@ -117,7 +119,7 @@ async function findOrders(name: string, digits: string) {
   let anyOk = false;
 
   const tasks: Promise<void>[] = [];
-  if (isCafe24Configured()) {
+  if (mall && isCafe24Configured()) {
     tasks.push(
       (async () => {
         const results = await mapLimit(lookupWindows(today), CAFE24_CONCURRENCY, async ({ from, to }) => {
@@ -175,7 +177,7 @@ async function findOrders(name: string, digits: string) {
     );
   }
   await Promise.all(tasks);
-  if (!anyOk) throw new Error("구매 내역을 불러오지 못했어요.");
+  if (!anyOk && tasks.length) throw new Error("구매 내역을 불러오지 못했어요.");
   return {
     orders: [
       ...orders.filter((order) => nameMatches(order, name)),
@@ -403,14 +405,89 @@ async function relatedFaqs(entries: ProductEntry[], channel: string, catalog: Ca
   }
 }
 
-export async function lookupPurchases(name: string, digits: string, channel = "ownmall"): Promise<PurchaseLookupResult> {
-  // 제품 이름 목록은 못 읽어도 오류를 내지 않는다(null → 예전처럼 낱말이 들어 있기만 하면 맞춤).
-  const [found, allGuides, catalog] = await Promise.all([findOrders(name, digits), listProductGuides(true), loadCatalogIndex()]);
-  const { entries, guides } = withoutDiscontinued(collectProducts(found.orders, found.sales), allGuides);
+async function buildResult(
+  orders: OrderCandidate[],
+  sales: SalesRecord[],
+  unavailable: string[],
+  channel: string,
+  allGuides: ProductGuideView[],
+  catalog: CatalogIndex | null,
+): Promise<PurchaseLookupResult> {
+  const { entries, guides } = withoutDiscontinued(collectProducts(orders, sales), allGuides);
   return {
     products: entries.map((entry) => entry.product),
     guides: guidesFor(entries, guides, kstToday(), catalog),
     faqs: await relatedFaqs(entries, channel, catalog),
-    unavailable: found.unavailable,
+    unavailable,
   };
+}
+
+export async function lookupPurchases(name: string, digits: string, channel = "ownmall"): Promise<PurchaseLookupResult> {
+  // 제품 이름 목록은 못 읽어도 오류를 내지 않는다(null → 예전처럼 낱말이 들어 있기만 하면 맞춤).
+  const [found, allGuides, catalog] = await Promise.all([findOrders(name, digits), listProductGuides(true), loadCatalogIndex()]);
+  return buildResult(found.orders, found.sales, found.unavailable, channel, allGuides, catalog);
+}
+
+export type MemberContact = { name: string; digits: string };
+
+// 회원 주문의 주문자 연락처 중 가장 최근 주문의 것
+export function newestContact(contacts: Array<MemberContact & { orderDate: string }>): MemberContact | null {
+  const usable = contacts
+    .filter((contact) => contact.name.trim() && /^01\d{8,9}$/.test(contact.digits))
+    .sort((a, b) => b.orderDate.localeCompare(a.orderDate));
+  return usable[0] ? { name: usable[0].name.trim(), digits: usable[0].digits } : null;
+}
+
+async function findMemberOrders(memberId: string) {
+  const results = await mapLimit(lookupWindows(kstToday()), CAFE24_CONCURRENCY, async ({ from, to }) => {
+    try {
+      return await searchOrdersByMember(memberId, from, to);
+    } catch (error) {
+      console.warn("[purchase-lookup] 회원 주문 찾기 실패", error instanceof Error ? error.message : error);
+      return undefined;
+    }
+  });
+  return {
+    orders: results.flatMap((result) => result?.orders ?? []),
+    contacts: results.flatMap((result) => result?.contacts ?? []),
+    failed: results.some((result) => !result),
+  };
+}
+
+// cafe24 서명으로 확인한 로그인 회원 — 최근 3년 자사몰 회원 주문 + 회원 연락처(회원 정보, 없으면 최근 주문의 주문자)로
+// 스마트스토어·매장 택배·매장 판매 기록. 연락처는 서버 안에서 찾는 데만 쓰고 돌려주지 않는다.
+export async function lookupMemberPurchases(memberId: string, channel = "ownmall"): Promise<PurchaseLookupResult> {
+  const [member, profile, allGuides, catalog] = await Promise.all([
+    findMemberOrders(memberId),
+    getMemberContact(memberId).catch((error) => {
+      console.warn("[purchase-lookup] 회원 정보 읽기 실패", error instanceof Error ? error.message : error);
+      return null;
+    }),
+    listProductGuides(true),
+    loadCatalogIndex(),
+  ]);
+  const unavailable = new Set<string>(member.failed ? [MALL_SOURCE] : []);
+  let orders = member.orders.filter((order) => !isFullyCanceled(order.status));
+  let sales: SalesRecord[] = [];
+  const contact = profile ?? newestContact(member.contacts);
+  if (contact) {
+    try {
+      const other = await findOrders(contact.name, contact.digits, { mall: false });
+      orders = [...orders, ...other.orders];
+      sales = other.sales;
+      for (const source of other.unavailable) unavailable.add(source);
+    } catch (error) {
+      console.warn("[purchase-lookup] 회원 연락처로 다른 판매처 찾기 실패", error instanceof Error ? error.message : error);
+      if (isOnlineDataConfigured()) unavailable.add(OTHER_SOURCE);
+      if (isSalesRecordConfigured()) unavailable.add(SALES_SOURCE);
+    }
+  }
+  return buildResult(
+    orders,
+    sales,
+    [MALL_SOURCE, OTHER_SOURCE, SALES_SOURCE].filter((source) => unavailable.has(source)),
+    channel,
+    allGuides,
+    catalog,
+  );
 }

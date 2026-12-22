@@ -7,6 +7,9 @@
  *  · 어느 앱을 열지: 평소에는 DEFAULT_APP. 홈페이지 주소 끝에 ?newbot=1 → 새 앱, ?newbot=0 → 예전 앱
  *    (그 탭에서는 다른 페이지로 옮겨도 기억). 새 앱 확인이 끝나면 DEFAULT_APP 만 "new" 로 바꿔 배포한다 — cafe24 는 다시 안 고친다.
  *  · 회원 ID: cafe24 SDK(CAFE24API)로 읽어 처음 열 때 주소(?mid=)로, 늦게 확인되면 postMessage(cs:member)로 넘긴다.
+ *  · 새 앱에는 그 회원이 맞다는 cafe24 서명(getEncryptedMemberId)도 cs:member 에 실어 보낸다 — 서버가 앱 Service Key 로
+ *    확인하면 '내 제품 맞춤 안내'·'실시간 배송조회'를 이름·번호 입력 없이 보여 준다. 20분이 지났거나 셀프가이드가
+ *    달라고 하면(cs:need-member-token) 새로 받는다. 서명을 못 받으면 예전처럼 이름·번호로 확인한다.
  *  · 셀프가이드가 로그인을 요청하면(cs:request-login) 로그인 화면으로 보내고, 로그인 뒤 이 페이지로 돌아온다.
  *  · 예전 코드(팝업 #csg-container + 인라인 스크립트)가 남아 있어도 상담 아이콘 클릭을 이 스크립트가 먼저 받아 팝업이 하나만 열린다.
  */
@@ -69,6 +72,11 @@
   var box = null;
   var frame = null;
   var memberId = "";
+  var memberToken = "";
+  var tokenAt = 0;
+  var tokenBusy = false;
+  var sdkInstance = null;
+  var TOKEN_REFRESH_MS = 20 * 60 * 1000;
   var childReady = false;
   var locked = false;
   var savedScroll = 0;
@@ -139,6 +147,7 @@
     void box.offsetWidth; // 처음 붙인 뒤에도 열리는 움직임이 보이게
     box.classList.add("ycb-show");
     lockScroll();
+    fetchMemberToken(false);
     pushMember();
   }
   function closeBox() {
@@ -177,13 +186,42 @@
   // ── 회원 ID(cafe24 SDK) ────────────────────────────────────────────────
   function pushMember() {
     if (!childReady || !frame || !frame.contentWindow) return;
-    frame.contentWindow.postMessage({ type: memberId ? "cs:member" : "cs:logout", memberId: memberId }, origin);
+    var message = { type: memberId ? "cs:member" : "cs:logout", memberId: memberId };
+    if (memberId && memberToken && app === "new") message.memberToken = memberToken;
+    frame.contentWindow.postMessage(message, origin);
   }
   function setMember(id) {
     id = typeof id === "string" ? id.trim() : "";
     if (!id || id === memberId) return;
     memberId = id;
+    memberToken = "";
+    if (frame) fetchMemberToken(true); // 팝업을 연 적이 있을 때만 — 처음 열 때는 openBox 가 받는다
     pushMember();
+  }
+  // 그 회원이 맞다는 cafe24 서명 — 새 앱에만, Service Key 가 발급된 앱에서만 받아진다.
+  function fetchMemberToken(force) {
+    if (app !== "new" || !appKey || !memberId || tokenBusy) return;
+    if (!force && memberToken && Date.now() - tokenAt < TOKEN_REFRESH_MS) return;
+    var api = sdkInstance && typeof sdkInstance.getEncryptedMemberId === "function" ? sdkInstance : window.CAFE24API;
+    if (!api || typeof api.getEncryptedMemberId !== "function") return;
+    var forMember = memberId;
+    tokenBusy = true;
+    var guard = window.setTimeout(function () { tokenBusy = false; }, 10000);
+    try {
+      api.getEncryptedMemberId(appKey, function (error, response) {
+        window.clearTimeout(guard);
+        tokenBusy = false;
+        var value = response && (response.member_id || (response.id && response.id.member_id));
+        if (forMember !== memberId) return fetchMemberToken(true); // 그 사이 회원이 바뀌었으면 다시
+        if (error || typeof value !== "string" || value.split(".").length !== 3) return;
+        memberToken = value;
+        tokenAt = Date.now();
+        pushMember();
+      });
+    } catch {
+      window.clearTimeout(guard);
+      tokenBusy = false;
+    }
   }
   function fetchMemberOnce() {
     var api = window.CAFE24API;
@@ -208,7 +246,8 @@
     }
     if (appKey) {
       try {
-        window.CAFE24API.init(appKey);
+        var instance = window.CAFE24API.init(appKey);
+        if (instance && typeof instance === "object") sdkInstance = instance;
       } catch {} // 예전 코드가 이미 init 했을 수 있다
     }
     fetchMemberOnce();
@@ -230,6 +269,8 @@
     if (data.type === "cs:ready") {
       childReady = true;
       pushMember();
+    } else if (data.type === "cs:need-member-token") {
+      fetchMemberToken(true);
     } else if (data.type === "cs:request-login") {
       var here = window.location.pathname + window.location.search;
       window.location.href = loginBase + (loginBase.indexOf("?") === -1 ? "?" : "&") + "returnUrl=" + encodeURIComponent(here);
