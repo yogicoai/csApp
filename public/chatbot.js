@@ -4,8 +4,8 @@
  *
  * 퀵메뉴의 상담 아이콘(#chat-open-btn — data-button 으로 바꿀 수 있음)을 누르면 셀프가이드를 띄운다.
  *  · PC(801px 이상): 오른쪽 아래 400×750 팝업 · 휴대폰(800px 이하): 전체 화면(아래에서 위로) + 뒤 화면 스크롤 잠금
- *  · 어느 앱을 열지: 평소에는 DEFAULT_APP. 홈페이지 주소 끝에 ?newbot=1 → 새 앱, ?newbot=0 → 예전 앱
- *    (그 탭에서는 다른 페이지로 옮겨도 기억). 새 앱 확인이 끝나면 DEFAULT_APP 만 "new" 로 바꿔 배포한다 — cafe24 는 다시 안 고친다.
+ *  · 어느 앱을 열지: 평소에는 DEFAULT_APP(지금은 새 앱). 홈페이지 주소 끝에 ?newbot=1 → 새 앱, ?newbot=0 → 예전 앱
+ *    (그 탭에서는 다른 페이지로 옮겨도 기억). 예전 앱으로 되돌릴 때는 DEFAULT_APP 만 "old" 로 바꿔 배포한다 — cafe24 는 다시 안 고친다.
  *  · 회원 ID: cafe24 SDK(CAFE24API)로 읽어 처음 열 때 주소(?mid=)로, 늦게 확인되면 postMessage(cs:member)로 넘긴다.
  *  · 새 앱에는 그 회원이 맞다는 cafe24 서명(getEncryptedMemberId)도 cs:member 에 실어 보낸다 — 서버가 앱 Service Key 로
  *    확인하면 '내 제품 맞춤 안내'·'실시간 배송조회'를 이름·번호 입력 없이 보여 준다. 20분이 지났거나 셀프가이드가
@@ -20,7 +20,7 @@
   if (!script || window.__yogiboChatbot) return;
   window.__yogiboChatbot = true;
 
-  var DEFAULT_APP = "old"; // "old": 예전 앱 · "new": 이 스크립트를 준 앱
+  var DEFAULT_APP = "new"; // "old": 예전 앱 · "new": 이 스크립트를 준 앱
   var OLD_ORIGIN = "https://cs-fawn-alpha.vercel.app";
   var NEW_ORIGIN;
   try {
