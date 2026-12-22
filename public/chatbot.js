@@ -198,6 +198,8 @@
     var message = { type: memberId ? "cs:member" : "cs:logout", memberId: memberId };
     if (memberId && memberToken && app === "new") message.memberToken = memberToken;
     if (memberId && tokenStatus && app === "new") message.tokenStatus = tokenStatus;
+    // 점검 화면에서만 — 개발자센터에서 같은 앱을 찾을 수 있게 앱 키 앞 4자·끝 2자만
+    if (check && appKey) message.appKeyHint = appKey.slice(0, 4) + "…" + appKey.slice(-2) + " (" + appKey.length + "자)";
     frame.contentWindow.postMessage(message, origin);
   }
   function setMember(id) {

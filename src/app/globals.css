@@ -12382,3 +12382,62 @@ button.bd-image {
   background: #fff;
   color: #2b8aa8;
 }
+.member-check-compare {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid #cfe3ea;
+  border-radius: 16px;
+  background: #fff;
+}
+.member-check-compare strong {
+  display: block;
+  font-size: 14px;
+}
+.member-check-compare p {
+  margin: 4px 0 0;
+  color: #4b5563;
+  font-size: 13px;
+  word-break: keep-all;
+}
+.member-check-compare form {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.member-check-compare input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d5e3e8;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.member-check-compare form button {
+  flex: none;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: #2b8aa8;
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+.member-check-compare form button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.member-check-compare-result ul {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: #374151;
+  font-size: 13px;
+}
+.member-check-compare-result p {
+  margin-top: 8px;
+  color: #1f2937;
+  font-weight: 600;
+}
+.member-check-compare-error {
+  color: #c0392b;
+}
