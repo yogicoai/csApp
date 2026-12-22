@@ -10,6 +10,8 @@
  *  · 새 앱에는 그 회원이 맞다는 cafe24 서명(getEncryptedMemberId)도 cs:member 에 실어 보낸다 — 서버가 앱 Service Key 로
  *    확인하면 '내 제품 맞춤 안내'·'실시간 배송조회'를 이름·번호 입력 없이 보여 준다. 20분이 지났거나 셀프가이드가
  *    달라고 하면(cs:need-member-token) 새로 받는다. 서명을 못 받으면 예전처럼 이름·번호로 확인한다.
+ *  · 점검: 홈페이지 주소 끝에 ?botcheck=1 → 셀프가이드 대신 '회원 확인 점검' 화면(/guide/member-check)을 연다.
+ *    로그인 회원 → cafe24 서명 → 서버 확인 단계별 결과가 보인다(그 페이지에서만, 기억하지 않음).
  *  · 셀프가이드가 로그인을 요청하면(cs:request-login) 로그인 화면으로 보내고, 로그인 뒤 이 페이지로 돌아온다.
  *  · 예전 코드(팝업 #csg-container + 인라인 스크립트)가 남아 있어도 상담 아이콘 클릭을 이 스크립트가 먼저 받아 팝업이 하나만 열린다.
  */
@@ -46,10 +48,16 @@
     if (flag === "0") return "old";
     return DEFAULT_APP;
   }
-  var app = pickApp();
+  // ?botcheck=1 — 회원 확인 점검 화면(새 앱 서버). 이 페이지에서만 쓰고 기억하지 않는다.
+  var check = false;
+  try {
+    check = new URLSearchParams(window.location.search).get("botcheck") === "1";
+  } catch {}
+  var app = check ? "new" : pickApp();
   var origin = app === "new" ? NEW_ORIGIN : OLD_ORIGIN;
-  var src = origin + "/guide/" + channel;
-  if (app !== DEFAULT_APP) console.info("[chatbot] " + (app === "new" ? "새" : "예전") + " 챗봇으로 열어요(newbot).");
+  var src = origin + (check ? "/guide/member-check" : "/guide/" + channel);
+  if (check) console.info("[chatbot] 회원 확인 점검 화면으로 열어요(botcheck).");
+  else if (app !== DEFAULT_APP) console.info("[chatbot] " + (app === "new" ? "새" : "예전") + " 챗봇으로 열어요(newbot).");
 
   var CSS =
     ".ycb-box{position:fixed;background:#f4f7fa;overflow:hidden;opacity:0;visibility:hidden;transition:all .3s cubic-bezier(.25,.8,.25,1);font-family:'Pretendard',sans-serif;}" +
@@ -75,6 +83,7 @@
   var memberToken = "";
   var tokenAt = 0;
   var tokenBusy = false;
+  var tokenStatus = ""; // 서명 받기 결과(점검 화면용): ok · empty · no-app-key · no-sdk · timeout · error:…
   var sdkInstance = null;
   var TOKEN_REFRESH_MS = 20 * 60 * 1000;
   var childReady = false;
@@ -188,6 +197,7 @@
     if (!childReady || !frame || !frame.contentWindow) return;
     var message = { type: memberId ? "cs:member" : "cs:logout", memberId: memberId };
     if (memberId && memberToken && app === "new") message.memberToken = memberToken;
+    if (memberId && tokenStatus && app === "new") message.tokenStatus = tokenStatus;
     frame.contentWindow.postMessage(message, origin);
   }
   function setMember(id) {
@@ -199,28 +209,41 @@
     pushMember();
   }
   // 그 회원이 맞다는 cafe24 서명 — 새 앱에만, Service Key 가 발급된 앱에서만 받아진다.
+  function setTokenStatus(value) {
+    tokenStatus = value;
+    pushMember();
+  }
   function fetchMemberToken(force) {
-    if (app !== "new" || !appKey || !memberId || tokenBusy) return;
+    if (app !== "new" || !memberId || tokenBusy) return;
+    if (!appKey) return setTokenStatus("no-app-key");
     if (!force && memberToken && Date.now() - tokenAt < TOKEN_REFRESH_MS) return;
     var api = sdkInstance && typeof sdkInstance.getEncryptedMemberId === "function" ? sdkInstance : window.CAFE24API;
-    if (!api || typeof api.getEncryptedMemberId !== "function") return;
+    if (!api || typeof api.getEncryptedMemberId !== "function") return setTokenStatus("no-sdk");
     var forMember = memberId;
     tokenBusy = true;
-    var guard = window.setTimeout(function () { tokenBusy = false; }, 10000);
+    var guard = window.setTimeout(function () {
+      tokenBusy = false;
+      setTokenStatus("timeout");
+    }, 10000);
     try {
       api.getEncryptedMemberId(appKey, function (error, response) {
         window.clearTimeout(guard);
         tokenBusy = false;
         var value = response && (response.member_id || (response.id && response.id.member_id));
         if (forMember !== memberId) return fetchMemberToken(true); // 그 사이 회원이 바뀌었으면 다시
-        if (error || typeof value !== "string" || value.split(".").length !== 3) return;
+        if (error) {
+          var detail = response && response.error ? response.error.code + " " + response.error.message : error.message;
+          return setTokenStatus("error:" + String(detail || "").slice(0, 160));
+        }
+        if (typeof value !== "string" || value.split(".").length !== 3) return setTokenStatus("empty");
         memberToken = value;
         tokenAt = Date.now();
-        pushMember();
+        setTokenStatus("ok");
       });
-    } catch {
+    } catch (thrown) {
       window.clearTimeout(guard);
       tokenBusy = false;
+      setTokenStatus("error:" + String((thrown && thrown.message) || thrown).slice(0, 160));
     }
   }
   function fetchMemberOnce() {

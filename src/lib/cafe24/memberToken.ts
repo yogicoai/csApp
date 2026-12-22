@@ -11,9 +11,28 @@ const FUTURE_SKEW_SEC = 5 * 60;
 // 회원 아이디가 들어 있는 칸 — cafe24 문서 예시는 앞부분(iat)만 보여 줘서 흔히 쓰는 이름을 차례로 본다.
 const MEMBER_FIELDS = ["member_id", "memberId", "mid", "user_id", "sub"] as const;
 
+// 확인이 안 된 까닭(점검 화면 /guide/member-check 에서 보여 줌) — 값은 담지 않고, 회원 칸을 못 찾았을 때만 칸 이름을 담는다.
+export type MemberTokenDetail =
+  | "unconfigured" // 서버에 CAFE24_SERVICE_KEY 가 없음
+  | "format" // JWT 모양이 아님
+  | "alg" // HS512 가 아님
+  | "signature" // 서버 키와 서명이 안 맞음(다른 앱의 Service Key)
+  | "payload" // 내용을 읽을 수 없음
+  | "no-member" // 회원 아이디 칸을 못 찾음
+  | "no-iat" // 받은 시각이 없거나 미래
+  | "expired" // 1시간 지남
+  | "mismatch"; // 화면이 보낸 회원 아이디와 다름
+
 export type MemberTokenResult =
   | { ok: true; memberId: string }
-  | { ok: false; reason: "unconfigured" | "invalid" | "expired" };
+  | { ok: false; reason: "unconfigured" | "invalid" | "expired"; detail: MemberTokenDetail; fields?: string[] };
+
+const fail = (detail: MemberTokenDetail, fields?: string[]): MemberTokenResult => ({
+  ok: false,
+  reason: detail === "unconfigured" ? "unconfigured" : detail === "expired" ? "expired" : "invalid",
+  detail,
+  ...(fields ? { fields } : {}),
+});
 
 function serviceKey() {
   return process.env.CAFE24_SERVICE_KEY?.trim() ?? "";
@@ -50,23 +69,23 @@ function toSeconds(value: unknown) {
 let warnedFields = false;
 
 export function verifyMemberToken(token: string, nowMs = Date.now(), key = serviceKey()): MemberTokenResult {
-  if (!key) return { ok: false, reason: "unconfigured" };
+  if (!key) return fail("unconfigured");
   const parts = token.trim().split(".");
-  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return { ok: false, reason: "invalid" };
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return fail("format");
   const [head, body, signature] = parts;
 
   const header = decodeJson(head) as { alg?: unknown } | null;
-  if (!header || header.alg !== "HS512") return { ok: false, reason: "invalid" };
+  if (!header || header.alg !== "HS512") return fail("alg");
 
   const given = Buffer.from(signature, "base64url");
   const signed = keyCandidates(key).some((candidate) => {
     const expected = createHmac("sha512", candidate).update(`${head}.${body}`).digest();
     return expected.length === given.length && timingSafeEqual(expected, given);
   });
-  if (!signed) return { ok: false, reason: "invalid" };
+  if (!signed) return fail("signature");
 
   const payload = decodeJson(body);
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return { ok: false, reason: "invalid" };
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return fail("payload");
   const claims = payload as Record<string, unknown>;
   const memberId = MEMBER_FIELDS.map((field) => claims[field]).find(
     (value): value is string => typeof value === "string" && value.trim().length > 0,
@@ -77,15 +96,15 @@ export function verifyMemberToken(token: string, nowMs = Date.now(), key = servi
       // 칸 이름만 남긴다(값은 남기지 않음) — cafe24 가 다른 이름을 쓰면 여기서 알 수 있다.
       console.warn("[cafe24 회원 확인] 회원 아이디 칸을 찾지 못했어요. 칸:", Object.keys(claims).join(","));
     }
-    return { ok: false, reason: "invalid" };
+    return fail("no-member", Object.keys(claims).slice(0, 20).map((name) => name.slice(0, 40)));
   }
 
   const nowSec = nowMs / 1000;
   const issuedAt = toSeconds(claims.iat);
-  if (issuedAt === null || issuedAt > nowSec + FUTURE_SKEW_SEC) return { ok: false, reason: "invalid" };
+  if (issuedAt === null || issuedAt > nowSec + FUTURE_SKEW_SEC) return fail("no-iat");
   const expiresAt = toSeconds(claims.exp);
   if (nowSec - issuedAt > MEMBER_TOKEN_MAX_AGE_SEC || (expiresAt !== null && expiresAt < nowSec)) {
-    return { ok: false, reason: "expired" };
+    return fail("expired");
   }
   return { ok: true, memberId: memberId.trim() };
 }
@@ -96,6 +115,6 @@ export function verifiedMemberId(token: string | undefined, claimedMemberId?: st
   const result = verifyMemberToken(token);
   if (!result.ok) return result;
   const claimed = claimedMemberId?.trim();
-  if (claimed && claimed.toLowerCase() !== result.memberId.toLowerCase()) return { ok: false, reason: "invalid" };
+  if (claimed && claimed.toLowerCase() !== result.memberId.toLowerCase()) return fail("mismatch");
   return result;
 }

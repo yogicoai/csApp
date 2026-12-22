@@ -12275,3 +12275,110 @@ button.bd-image {
 .product-faq-word .product-chip { margin-left: 4px; vertical-align: middle; }
 .form-help.is-warning { color: #a15c00; }
 .form-help.is-warning svg { vertical-align: -1px; }
+
+/* 회원 확인 점검(/guide/member-check — 홈페이지 ?botcheck=1) */
+.member-check {
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 30px 20px 40px;
+  color: #24292f;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.member-check h1 {
+  margin: 0 0 6px;
+  padding-right: 40px;
+  font-size: 20px;
+  font-weight: 800;
+}
+.member-check-lead {
+  margin: 0 0 18px;
+  color: #6b7280;
+  font-size: 13px;
+  word-break: keep-all;
+}
+.member-check-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.member-check-step {
+  display: flex;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #e3eaef;
+  border-radius: 16px;
+  background: #fff;
+}
+.member-check-step strong {
+  display: block;
+  font-size: 14px;
+}
+.member-check-text {
+  margin-top: 4px;
+  color: #4b5563;
+  font-size: 13px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.member-check-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #eef2f5;
+  color: #6b7280;
+  font-size: 13px;
+  font-weight: 800;
+}
+.member-check-step.is-ok .member-check-mark {
+  background: #e3f6ea;
+  color: #1f8a4c;
+}
+.member-check-step.is-fail {
+  border-color: #f3c9c9;
+}
+.member-check-step.is-fail .member-check-mark {
+  background: #fde8e8;
+  color: #c0392b;
+}
+.member-check-step.is-wait .member-check-mark {
+  background: #e7f3f7;
+  color: #2b8aa8;
+}
+.member-check-step.is-skip {
+  opacity: 0.6;
+}
+.member-check-fields {
+  display: block;
+  margin-top: 6px;
+  color: #374151;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+.member-check-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.member-check-actions button {
+  flex: 1;
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #5cb4cc;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.member-check-actions button.is-plain {
+  border: 1px solid #cfe3ea;
+  background: #fff;
+  color: #2b8aa8;
+}
